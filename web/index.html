@@ -1,0 +1,159 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Кадр 1.0.2 · Читалка комиксов</title>
+<style>
+@font-face{font-family:Neucha;src:url(Neucha.ttf)}
+details label{display:inline-block;font:14px system-ui;background:transparent;color:white;padding:5px}
+select{padding:7px}dialog{max-height:90vh;overflow:auto}
+a{color:#ffda57;font-weight:bold}nav button{padding:9px;font-size:14px}
+
+*{box-sizing:border-box}body{margin:0;background:#13141a;color:#faf8ee;font:16px/1.5 system-ui}header,nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px max(4vw,12px);background:#1e2029}b{font:italic 900 28px Arial;letter-spacing:-2px;color:#ffda57}button,label{display:inline-block;background:#343744;border:none;border-radius:12px;color:white;padding:12px 16px;font:bold 15px system-ui;cursor:pointer}label,.gold,[aria-pressed=true]{background:#ffda57;color:#191921}button:disabled{opacity:.4}button:hover,label:hover{filter:brightness(1.15)}main{text-align:center;margin:6vh auto;padding:16px;max-width:750px}h1{font-size:clamp(30px,6vw,50px);line-height:1.1;margin:20px 0}p,small{color:#c3c4d0}svg{width:min(100%,460px)}nav{position:sticky;top:0;z-index:2;justify-content:center;flex-wrap:wrap}canvas{display:block;margin:auto;max-width:100%;height:auto;max-height:none}#stage{position:relative;width:fit-content;max-width:100%;margin:auto}#box{position:absolute;background:#ffda5733;outline:3px solid #ffbd28;pointer-events:none}dialog{width:min(94%,480px);background:#242631;color:white;border:none;border-radius:20px}dialog::backdrop{background:#000b}textarea{width:100%;font:inherit;border-radius:8px;padding:10px;margin:10px 0}#result{color:#ffda57;font-size:20px;white-space:pre-wrap}#msg{text-align:center;margin:8px;overflow-wrap:anywhere}[hidden]{display:none!important}
+</style>
+<link rel="stylesheet" href="reader.css">
+<header><button id="logo" title="На главную">КАДР<span>!</span></button>
+<div class="right"><a class="site" href="https://com-x.life/">Com-x.life</a>
+<label class="open">＋ Файл<input hidden id="files" type=file multiple accept=".cbz,.zip,.png,.jpg,.jpeg,.webp"></label></div></header>
+<div id="msg" role=status></div>
+<main id="intro">
+<div id="splash">
+<div id="copy">
+<div class="tag">ИЗДАНИЕ &nbsp; 08 &nbsp; / &nbsp; EN → RU</div>
+<h1>Комиксы<br><em>по-русски</em></h1>
+<p>Откройте выпуск и нажмите «Перевести страницу». Русский текст появится прямо в облачках.</p>
+<div class="actions"><button class="gold" id="choose">Открыть комикс</button><a href="https://com-x.life/">На Com-x.life →</a></div>
+<small>CBZ, ZIP, JPG, PNG и WebP</small>
+</div>
+<div id="jacket"><img src="cover.png" alt="Три героя на фоне синих лучей"><button id="demo">Пробный выпуск <span>→</span></button></div>
+</div>
+<aside><strong>ПЕРВЫЙ ЗАПУСК</strong><span>Для нейроперевода понадобится около 130 МБ. Загрузите модель по Wi-Fi.</span></aside>
+</main>
+<section hidden id="reader">
+<nav id="tools"><div class="pager"><button id="prev" aria-label="Назад">←</button><span id="count"></span><button id="next" aria-label="Вперёд">→</button></div>
+<button id="auto" class="gold">Перевести страницу</button><button id="local" hidden>Ollama</button><button id="pro" title="Платный перевод текущей страницы">OpenAI</button><button id="original" hidden>Оригинал</button><button id="ahead" hidden>Пауза</button><button id="readText" hidden>Текст</button><button id="review" hidden>Реплики</button>
+<div id="zoomBar"><button id="smaller" aria-label="Уменьшить">−</button><button id="percent" title="Вернуть ширину окна">100%</button><button id="larger" aria-label="Увеличить" title="Увеличить (+ или Ctrl + колесо)">+</button></div><button id="fit">По ширине</button><button id="full">Полный экран · F11</button><button id="extra" aria-expanded="false" aria-label="Инструменты и эффекты">•••</button>
+<div hidden id="more"><button hidden id="openJournal">Журнал</button><button id="clean">Скрыть панели · H</button><button id="forget">Очистить кэш на диске</button><button id="names">Имена</button><button id="selectArea">Выделить текст</button><button id="manual">Ввести текст</button><button hidden id="undo">Отменить замену</button>
+<label for="glove">Перчатка</label><select id="glove"><option value="auto">По названию</option><option value="volt">Импульс</option><option value="relay">Алый гонщик</option><option value="metal">Титан</option><option value="night">Ночной луч</option><option value="none">Без анимации</option></select>
+<label class="open">Своя рука<input type="file" id="handFile" hidden accept="image/png,image/webp"></label></div>
+</nav>
+<div id="progress" role="status"></div><div id="desk"><div id="paperView"><div id="stage"><canvas id="page"></canvas><div hidden id="box"></div></div></div>
+<button class="corner back" data-step="-1" aria-label="Потянуть уголок назад" title="Потяните вправо"></button><button class="corner forward" data-step="1" aria-label="Потянуть уголок вперёд" title="Потяните влево"></button></div>
+</section>
+<button id="restore" hidden>Показать панели</button><dialog id="journalPanel"><form method="dialog"><button style="float:right">Закрыть</button></form><h3>Журнал работы</h3><p>Log.txt сохраняется на этом компьютере. Проверьте содержимое перед отправкой. Когда размер достигнет 8 МБ, предыдущие записи останутся в Log.previous.txt.</p><p><label style="background:none;color:white"><input type="checkbox" id="logText"> Записывать текст комикса и перевод</label></p><p>Изменение действует на новые записи.</p><button id="showJournal" class="gold">Показать Log.txt в папке</button><p id="journalInfo"></p></dialog><dialog id="dictionary"><h3>Имена для Ollama</h3>Введите пары через знак =. Для английских имён укажите одинаковый текст с обеих сторон.<textarea rows="12" id="pairs"></textarea><button id="applyNames">Сохранить</button></dialog><dialog id="localPanel"><form method="dialog"><button style="float:right">Закрыть</button></form><h3>Ollama на ноутбуке</h3>
+<p>Режим перевода</p>
+<select id="quality"><option value="smart">Сбалансированный</option><option value="fast">Быстрый</option><option value="full">Максимальное качество</option></select>
+<p id="qualityHint"></p>
+<select id="localModel"><option value="qwen3:4b">Qwen3 4B · около 2,5 ГБ</option><option value="qwen3:8b">Qwen3 8B · около 5,2 ГБ</option><option value="translategemma:4b">TranslateGemma 4B · пробный</option></select>
+<p id="localInfo" role="status"></p><button id="checkLocal">Проверить</button> <button id="pullLocal" hidden>Скачать модель</button>
+<p>Поиск текста</p><select id="finder"><option value="auto">Автоматический</option><option value="neural">PaddleOCR + Tesseract</option><option value="classic">Вся страница · Tesseract</option></select>
+<p style="font-size:14px">PaddleOCR ищет дополнительные строки. Использует WebGPU при наличии поддержки. Может работать медленнее.</p><p><button id="useLocal" class="gold" disabled>Переводить через Ollama</button></p><button id="resetLocal">Вернуть OPUS-MT</button></dialog>
+<dialog id="apiPanel">
+<form method="dialog"><button style="float:right">Закрыть</button></form>
+<h3>Перевод через OpenAI</h3>
+<p>По умолчанию работает бесплатный перевод на устройстве. OpenAI API оплачивается отдельно от подписки ChatGPT.</p>
+<div id="apiSetup">
+<label>Ключ OpenAI API<input type="password" autocomplete="off" spellcheck="false" id="apiSecret" placeholder="sk-…" maxlength="600"></label>
+<small>Ключ хранится только в памяти приложения до отключения. Не отправляйте его в чат.</small>
+<label>Модель<select id="apiModel"><option value="gpt-6.3-astra">GPT-6.3 Astra</option><option value="gpt-6.1-terra">GPT-6.1 Terra</option><option value="gpt-5.4-mini">GPT-5.4 mini</option></select></label>
+<label><input type="checkbox" id="sendImage"> Добавлять изображение страницы для контекста</label>
+<p>Один запрос содержит распознанные реплики текущей страницы. С изображением модель также может прочитать пропущенные надписи. Их перевод доступен в разделе «Текст».</p>
+<label><input type="checkbox" id="autoApi"> Автоматически переводить открываемые страницы</label>
+<div id="autoSettings" hidden><label>Лимит запросов на сеанс <input type="number" min="1" max="100" value="5" id="apiLimit"></label>
+<small>Только при открытии страницы в этой книге или при импорте следующих страниц Com-x.life. Каждый новый импорт с сайта может расходовать лимит, даже для уже прочитанной страницы. Цена зависит от числа токенов.</small></div>
+<p id="apiWarning" role="status"></p>
+<button class="gold" id="connect">Перевести одну страницу · платно</button>
+</div>
+<div id="apiLive" hidden><p id="budgetInfo"></p><button class="gold" id="disconnect">Отключить и удалить ключ</button></div>
+</dialog>
+<dialog id="transcript"><form method="dialog"><button style="float:right">Закрыть</button></form><h3>Текст страницы</h3><div id="speech"></div></dialog>
+<dialog id="proof"><form method="dialog"><button style="float:right">Закрыть</button></form><h3>Редактор реплик</h3>
+<select id="cue"></select>
+<label>Распознанный текст<textarea id="english" rows="3"></textarea></label>
+<button id="redo">Перевести заново</button>
+<label>Перевод<textarea id="russian" rows="4"></textarea></label>
+<p id="reviewStatus" role="status"></p><button class="gold" id="saveCue">На страницу</button></dialog>
+<dialog id="panel"><button id="closePanel" style="float:right">Закрыть</button><h3>Английский → Русский</h3><textarea rows="4" id="phrase" placeholder="Введите или исправьте реплику"></textarea><small>При переводе этот текст отправится в MyMemory. У сервиса есть дневной лимит.</small><p id="result" role=status></p><button class="gold" id="translate">Перевести</button>
+<button id="neural">Нейроперевод</button><br><small>OPUS-MT · На устройстве · При первом запуске загрузится около 130 МБ. Лучше через Wi-Fi.</small><div id="edit"><textarea id="ru" rows="2" placeholder="Русский текст для замены"></textarea>
+<details><summary>Шрифт и цвет</summary>
+<select id="family"><option>Neucha</option><option value="sans-serif">Без засечек</option><option value="serif">С засечками</option><option disabled id="personal" value="Personal">Свой шрифт</option></select>
+<label>Загрузить TTF / OTF<input type="file" id="fontFile" hidden accept=".ttf,.otf"></label><br>
+<label><input id="weight" type="checkbox">Жирный</label><label><input id="slant" type="checkbox">Курсив</label><label><input id="upper" type="checkbox">АБВ</label><br>
+<label>Текст <input type="color" id="ink"></label><label>Фон <input type="color" id="bg"></label></details>
+<p><small>Выделение закрасится одним цветом. Замены действуют до смены страницы.</small></p>
+<button id="paint" class="gold">Заменить на странице</button></div></dialog>
+<script defer src="lib/zip.js"></script>
+<script defer src="lib/tesseract.js"></script>
+<script>
+const $=id=>document.getElementById(id), c=$('page'),ctx=c.getContext('2d'),msg=t=>$('msg').textContent=t
+let loading=false,pages=[],index=0,active=false,start,version=0,worker,job=0
+$('choose').onclick=()=>$('files').click()
+$('files').onchange=async e=>{
+ let list=[...e.target.files],title=list[0]?.name,v=++version;e.target.value=''
+ if(!list.length)return
+ msg('Открываем…')
+ try{
+ let notes=null
+ if(/\.(zip|cbz)$/i.test(list[0].name)){
+  const zip=await JSZip.loadAsync(list[0])
+  list=Object.values(zip.files)
+  const note=zip.file('kadr-ru.json')
+  if(note&&note._data?.uncompressedSize<1000000){
+   try{notes=JSON.parse(await note.async('string'))}catch{}
+  }
+ }
+ list=list.filter(f=>/\.(png|jpe?g|webp)$/i.test(f.name)&&!f.name.includes('__MACOSX')&&!/(^|\/)\._/.test(f.name)).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}))
+ if(!list.length)throw Error()
+ if(v===version){pages=list;pages.notes=notes;pages.title=title;show(0)}
+ }catch{msg('Не удалось открыть файл. Попробуйте JPG, PNG или ZIP без пароля.')}
+}
+$('demo').onclick=()=>{pages=[null,null,null];pages.title='Импульс';show(0)}
+function select(on){active=on;start=null;$('box').hidden=true;c.style.touchAction=on?'none':(!whole&&zoom>100?'pan-x pan-y pinch-zoom':'pan-y pinch-zoom');c.style.cursor=on?'crosshair':'auto';$('selectArea').setAttribute('aria-pressed',on);$('selectArea').textContent=on?'Отмена':'Выделить текст';positionCorners();msg(on?'Обведите одну реплику пальцем или мышью.':'')}
+async function show(i,onlineTurn=false,fast=false){
+ if(i<0||i>=pages.length)return
+ const turn=!fast&&!c.hidden&&!$('reader').hidden&&(onlineTurn||pages===book&&i!==index),forward=onlineTurn||i>index
+ let v=++version,f=pages[i];loading=true;index=i;undo=[];$('undo').hidden=true;select(false)
+ $('intro').hidden=true;$('reader').hidden=false;$('count').textContent=(i+1)+' / '+pages.length;$('prev').disabled=!i;$('next').disabled=i===pages.length-1
+ if(!turn)c.hidden=true;scrollTo(0,0)
+ try{
+ let frame=await renderPage(f,i)
+ if(v!==version)return
+ const old=turn?visiblePaper():null
+ pristine=frame;loading=false
+ c.width=frame.width;c.height=frame.height;ctx.drawImage(frame,0,0)
+ onPageReady()
+ c.hidden=false;sizePaper();view.scrollTo(0,0);if(old)flipPage(old,forward)
+ }catch(e){loading=false;console.error(e);msg('Страница не открылась. Попробуйте следующую.')}
+}
+$('prev').onclick=()=>navigate(-1);$('next').onclick=()=>navigate(1)
+onkeydown=e=>{if(!document.querySelector('dialog[open]')&&!$('reader').hidden&&e.target.tagName!=='SELECT'&&pages.length){if(e.key==='ArrowRight')navigate(1);if(e.key==='ArrowLeft')navigate(-1)}}
+$('selectArea').onclick=()=>select(!active)
+function point(e){let r=c.getBoundingClientRect();return [Math.max(0,Math.min(r.width,e.clientX-r.left)),Math.max(0,Math.min(r.height,e.clientY-r.top))]}
+c.onpointerdown=e=>{if(active&&e.isPrimary){start=point(e);c.setPointerCapture(e.pointerId)}}
+function rect(e){let [a,b]=start,[x,y]=point(e);return [Math.min(a,x),Math.min(b,y),Math.abs(x-a),Math.abs(y-b)]}
+c.onpointermove=e=>{if(start&&e.isPrimary){let [x,y,w,h]=rect(e);$('box').style.cssText='left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px';$('box').hidden=false}}
+c.onpointercancel=()=>select(false)
+function openPanel(t){$('edit').hidden=!area;$('ru').value='';$('phrase').value='';$('result').textContent=t;$('panel').showModal();return ++job}
+$('manual').onclick=()=>{select(false);area=null;openPanel('')}
+$('closePanel').onclick=()=>$('panel').close()
+c.onpointerup=async e=>{
+ if(!start||!e.isPrimary)return
+ let [x,y,w,h]=rect(e),s=c.width/c.getBoundingClientRect().width;select(false)
+ if(w<8||h<8)return msg('Выделите область побольше.')
+ area=[x*s,y*s,w*s,h*s].map(Math.round);sample();
+ let crop=document.createElement('canvas'),k=Math.min(3,1600/(Math.max(w,h)*s))
+ crop.width=w*s*k;crop.height=h*s*k;crop.getContext('2d').drawImage(c,x*s,y*s,w*s,h*s,0,0,crop.width,crop.height)
+ let j=openPanel('Распознаём… При первом запуске загрузка может занять минуту.')
+ try{worker??=readerOCR()
+ let data=await (await worker).recognize(crop)
+ if(j!==job||$('phrase').value)return
+ $('phrase').value=data.data.text.trim().replace(/\s+/g,' ');$('result').textContent=$('phrase').value?'Проверьте текст.':'Попробуйте выделить только буквы.'
+ }catch{worker=null;if(j===job)$('result').textContent='Не удалось распознать. Введите текст вручную.'}
+}
+$('translate').onclick=async()=>{
+ let q=$('phrase').value.trim(),r=$('result'),j=++job
+ if(!q||new Blob([q]).size>500){r.textContent='Введите короткую реплику до 500 байт.';return}
+ r.textContent='Переводим…'
+ try{let d=await (await fetch('https://api.mymemory.translated.net/get?langpair=en%7Cru&q='+encodeURIComponent(q))).json()
+ if(d.responseStatus!=200)throw Error()
+ if(j===job){let translated=[d.responseData.translatedText,...(d.matches||[]).filter(m=>m.match>=0.9).map(m=>m.translation)].find(t=>/[А-Яа-яЁё]/u.test(t));if(!translated){r.textContent='Сервис не вернул русский перевод. Поправьте текст или введите перевод вручную.';return}$('ru').value=translated;r.textContent=area?'':$('ru').value}
+ }catch{if(j===job)r.textContent='Перевод недоступен. Проверьте интернет или попробуйте позже.'}
+}
+</script><script src="lettering.js"></script><script src="flip.js"></script><script src="cloud.js"></script><script src="style.js"></script></html>

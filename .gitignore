@@ -1,0 +1,11 @@
+Log*.txt
+*.cbz
+*.apk*
+*.exe
+*.jks
+*.keystore
+.env*
+android/build/
+windows/runtime/
+windows/remove.nsh
+__pycache__/

@@ -1,0 +1,640 @@
+function readerOCR(){
+ const lib=new URL('lib/',location.href).href
+ const create=()=>Tesseract.createWorker('eng',1,{workerPath:lib+'worker.js',corePath:lib+'core.js',langPath:lib,cacheMethod:'none'})
+ const primary=create()
+ if(!window.desktop)return primary
+ const secondary=create().catch(()=>null)
+ return primary.then(worker=>{
+  worker.sparse=secondary
+  return worker
+ })
+
+}
+let area,undo=[],custom=false
+function sample(){
+ const [x,y,w,h]=area, pixels=ctx.getImageData(x,y,w,h).data,colors=new Map()
+ for(let i=0;i<pixels.length;i+=4){
+ const key=(pixels[i]>>4)*256+(pixels[i+1]>>4)*16+(pixels[i+2]>>4)
+ let a=colors.get(key)||[0,0,0,0];a[0]++;for(let j=1;j<4;j++)a[j]+=pixels[i+j-1];colors.set(key,a)
+ }
+ let palette=[...colors.values()].sort((a,b)=>b[0]-a[0]).map(a=>a.slice(1).map(v=>Math.round(v/a[0])))
+ const bg=palette[0],ink=palette.find(a=>a.reduce((s,v,i)=>s+Math.abs(v-bg[i]),0)>360)||[0,0,0]
+ const hex=a=>'#'+a.map(v=>v.toString(16).padStart(2,'0')).join('')
+ $('bg').value=hex(bg);$('ink').value=hex(ink)
+ $('upper').checked=true;$('family').value='Neucha';$('weight').checked=ink!==palette[0]&&[...colors.values()].filter(a=>a.slice(1).reduce((s,v,i)=>s+Math.abs(v/a[0]-bg[i]),0)>360).reduce((s,a)=>s+a[0],0)/(w*h)>.25
+ $('slant').checked=false
+}
+$('fontFile').onchange=async e=>{
+ try{let f=new FontFace('Personal',await e.target.files[0].arrayBuffer());await f.load()
+ if(custom)document.fonts.delete(custom);custom=f;document.fonts.add(f)
+ $('personal').disabled=false;$('family').value='Personal'}catch{alert('Проверьте файл шрифта')}
+}
+$('paint').onclick=async()=>{
+ let t=$('ru').value.trim();if(!area||!t)return
+ if($('upper').checked)t=t.toUpperCase()
+ const [x,y,w,h]=area
+ await document.fonts.load('20px '+$('family').value)
+ let lines=[],size=Math.min(300,Math.floor(h*.9)),step
+ ctx.save()
+ for(;size>=5;size--){
+ ctx.font=($('slant').checked?'italic ':'')+($('weight').checked?'bold ':'')+size+'px '+$('family').value
+ step=size*1.12;lines=[]
+ for(let row of t.split('\n')){
+ let line=''
+ for(let word of row.split(/\s+/)){
+ let next=line?line+' '+word:word
+ if(line&&ctx.measureText(next).width>w*.94){lines.push(line);line=word}else line=next
+ }lines.push(line)}
+ if(lines.length*step<=h&&lines.every(l=>ctx.measureText(l).width<=w*.94))break
+ }
+ if(size<5){ctx.restore();alert('Сократите перевод или выделите область побольше.');return}
+ undo.push([ctx.getImageData(x,y,w,h),x,y]);if(undo.length>10)undo.shift()
+ ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.fillStyle=$('bg').value;ctx.fillRect(x,y,w,h)
+ ctx.fillStyle=$('ink').value;ctx.textAlign='center';ctx.textBaseline='middle'
+ lines.forEach((l,i)=>ctx.fillText(l,x+w/2,y+h/2+(i-(lines.length-1)/2)*step))
+ ctx.restore();$('panel').close();$('undo').hidden=false
+}
+$('undo').onclick=()=>{if(undo.length)ctx.putImageData(...undo.pop());$('undo').hidden=!undo.length}
+async function getTranslator(){
+ const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js')
+ env.allowLocalModels=false
+ env.backends.onnx.wasm.numThreads=1
+ env.backends.onnx.wasm.wasmPaths='https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/'
+ return pipeline('translation','Xenova/opus-mt-en-ru')
+}
+$('neural').onclick=async()=>{
+ const q=$('phrase').value.trim(),r=$('result'),j=++job
+ if(!q||q.length>500){r.textContent='Введите одну реплику до 500 символов.';return}
+ $('neural').disabled=true
+ r.textContent='Подготовка модели… Первая загрузка может занять несколько минут.'
+ try{
+  const translated=await comicTranslation(q)
+  if(j!==job)return
+  r.textContent='Переводим на устройстве…'
+  if(!translated)throw Error()
+  $('ru').value=translated
+  r.textContent=area?'Проверьте нейроперевод.':translated
+ }catch(e){console.error(e);if(j===job)r.textContent='Не удалось запустить модель. Проверьте соединение и свободную память или нажмите «Перевести».'}
+ finally{$('neural').disabled=false}
+}
+async function renderPage(f,i){const c=document.createElement('canvas'),ctx=c.getContext('2d');
+ if(f){let im=await createImageBitmap(f.async?await f.async('blob'):f);
+ let scale=Math.min(1,3000/Math.max(im.width,im.height));c.width=im.width*scale;c.height=im.height*scale;ctx.drawImage(im,0,0,c.width,c.height);im.close()}
+ else drawDemo(c,ctx,i)
+return c}
+let book,run=0,mode=false,paused=false,processing=false,cache=new Map(),source='',visible=true
+let pristine=null
+const statusLine=t=>$('progress').textContent=source+t
+function reviewed(collection,i){
+ const rows=collection.notes?.[collection[i]?.name]
+ if(!Array.isArray(rows)||rows.length>80||!rows.length)return
+ const groups=[]
+ for(const row of rows){
+  if(!Array.isArray(row))return
+  const [text,ru,raw,bg]=row
+  if(typeof text!=='string'||typeof ru!=='string'||!ru.trim()||ru.length>900||text.length>900||!Array.isArray(raw)||!raw.length||raw.length>40)return
+  const boxes=[]
+  for(const box of raw){
+   if(!Array.isArray(box)||box.length!==4||!box.every(Number.isInteger))return
+   const [l,t,r,b]=box
+   if(l<0||r>813||t<0||b>1250||l>=r||t>=b)return
+   boxes.push(box.map(v=>2*v))
+  }
+  const x0=Math.min(...boxes.map(b=>b[0])),x1=Math.max(...boxes.map(b=>b[2]))
+  const y0=Math.min(...boxes.map(b=>b[1])),y1=Math.max(...boxes.map(b=>b[3]))
+  const spans=Array.from({length:y1-y0},(_,j)=>{
+   const y=y0+j
+   const box=boxes.find(b=>b[1]<=y&&b[3]>y)
+   return box?[box[0],box[2]]:[x0,x1]
+  })
+  groups.push({text,ru,x0,x1,y0,y1,spans,boxes,h:Math.min(36,y1-y0),bg:bg==='yellow'?'#ffec00':'#fff'})
+ }
+ return Object.assign(groups,{proofread:true,detected:groups.slice(),transcript:groups.slice(),missed:0})
+}
+function onPageReady(){
+ if(book!==pages){
+  if(plan&&!(plan.online&&pages.note))endPlan()
+  logBook++;detectedPages.clear();book=pages;run++;mode=false;paused=false;cache.clear();source=pages.note||''
+ }
+ if(!cache.has(index)&&c.width===1626&&c.height===2500){
+  const manual=reviewed(pages,index)
+  if(manual){cache.set(index,manual);logResult(index,manual,'proofread')}
+ }
+ trace('view',index,{width:c.width,height:c.height,source:pages.note?'comx':pages[index]?.async?'archive':'image',status:cache.has(index)?'ready':'new'})
+ $('readText').hidden=$('review').hidden=true; visible=true;$('original').hidden=true;$('ahead').hidden=true;$('auto').disabled=false
+ statusLine(localEngine||'Перевод на устройстве · первая загрузка ≈130 МБ')
+ if(plan||cache.has(index))displayPage()
+ if(plan){$('ahead').hidden=true;translateOpened()}
+ else if(mode){displayPage();pump()}
+}
+function displayPage(){
+ const entries=cache.get(index)
+ $('ahead').hidden=!mode||pages.length<2||cache.size===pages.length
+ $('ahead').textContent=paused?'Продолжить':'Пауза'
+ $('auto').disabled=mode&&!entries&&!paused
+ $('review').hidden=$('original').hidden=!entries?.length
+ $('readText').hidden=!(entries?.transcript?.length||entries?.length)
+ $('original').textContent=visible?'Оригинал':'Показать перевод'
+ if(pristine){ctx.clearRect(0,0,c.width,c.height);ctx.drawImage(pristine,0,0);if(entries&&visible)for(const item of entries)drawTranslation(item)}
+ updateProgress()
+}
+function updateProgress(){
+ const n=cache.get(index)?.length,missed=cache.get(index)?.missed
+ const gaps=[...cache].filter(([,v])=>v.failed).map(([i])=>i+1).sort((a,b)=>a-b)
+ const notice=gaps.length?' · Пропуски на стр. '+gaps.slice(0,8).join(', ')+(gaps.length>8?'…':''):''
+ statusLine((cache.get(index)?.proofread?'Вычитанный перевод · ':'')+(cache.get(index)?.cloud?'OpenAI · ':'')+(n===undefined?(paused?'Пауза':'Распознаём и переводим…'):cache.get(index)?.failed&&!n?'Перевод не получен. Нажмите «Перевести страницу»':n?'Заменено реплик: '+n:cache.get(index)?.transcript?.length?'Перевод в разделе «Текст»':'Реплик не найдено. Попробуйте выделить текст.')+(missed?' · Без замены: '+missed:'')+(pages.length>1?' · Обработано '+cache.size+' из '+pages.length+(paused?' · Пауза':''):'')+(cache.get(index)?.timing||'')+notice)
+}
+$('original').onclick=()=>{
+ visible=!visible;undo=[];$('undo').hidden=true;displayPage()
+}
+$('ahead').onclick=()=>{paused=!paused;run++;$('ahead').textContent=paused?'Продолжить':'Пауза';$('auto').disabled=!paused&&!cache.has(index);updateProgress();pump()}
+$('auto').onclick=()=>{
+ endPlan();select(false);mode=true;paused=false;visible=true;cache.delete(index);run++;displayPage();pump()
+}
+let inference
+function neuralText(text){
+ if(!inference){
+  const code=getTranslator.toString()+`
+  let translator
+  onmessage=async e=>{
+   try{translator??=getTranslator();const t=await translator
+    const [r]=await t(e.data,{max_new_tokens:160,num_beams:3,no_repeat_ngram_size:4});postMessage(r.translation_text)
+   }catch(err){console.error(err);postMessage(null)}
+  }`
+  const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+  inference=new Worker(url);URL.revokeObjectURL(url)
+ }
+ return new Promise((resolve,reject)=>{
+  inference.onmessage=e=>e.data?resolve(e.data):reject(Error('model'))
+  inference.onerror=()=>reject(Error('worker'))
+  inference.postMessage(text)
+ })
+}
+let pageOCR
+async function pump(){
+ if(processing||!mode||paused||cache.size===pages.length)return
+ processing=true
+ let activePage=index
+ const id=run,collection=book
+ try{
+  await document.fonts.load('20px Neucha')
+  while(id===run&&collection===pages&&!paused&&cache.size<pages.length){
+   let i=index;while(cache.has(i))i=(i+1)%pages.length
+   activePage=i;trace('queue',i,{count:cache.size})
+   const manual=reviewed(collection,i)
+   if(manual){
+    cache.set(i,manual);logResult(i,manual,'proofread')
+    if(i===index&&!loading)displayPage();else updateProgress()
+    continue
+   }
+   const pending=lookahead
+   lookahead=null
+   const ready=pending?.id===id&&pending.i===i?await pending.task:await preparePage(collection,i,id)
+   if(id!==run)return
+   if(ready.error)throw ready.error
+   const {groups,key}=ready
+   detectedPages.set(i,groups)
+   if(ready.results){
+    const fitted=ready.results.filter(g=>letterLayout(g,ctx))
+    cache.set(i,Object.assign(fitted,{detected:groups,transcript:ready.results,missed:groups.length-fitted.length,timing:' · Из кэша'}))
+    logResult(i,cache.get(i),'disk')
+    if(i===index&&!loading)displayPage();else updateProgress()
+    if(cache.size===pages.length)$('ahead').hidden=true
+    continue
+   }
+   const results=[]
+   if(localEngine&&!lookahead&&cache.size+1<collection.length){
+    let next=(i+1)%collection.length
+    while(cache.has(next))next=(next+1)%collection.length
+    if(!collection.notes?.[collection[next]?.name])lookahead={id,i:next,task:preparePage(collection,next,id).catch(error=>({error}))}
+   }
+   if(localEngine&&i===index)statusLine(localEngine+' · Перевод страницы…')
+   const translatedAt=performance.now()
+   const local=localEngine?await localLines(groups,i,drafts=>{
+    if(id!==run||i!==index||loading||!visible||!pristine||collection!==pages)return
+    ctx.clearRect(0,0,c.width,c.height)
+    ctx.drawImage(pristine,0,0)
+    drafts.forEach((ru,j)=>{if(ru&&sensible(groups[j].text,ru))drawTranslation({...groups[j],ru})})
+    $('original').hidden=false
+    statusLine('Предварительный перевод · Идёт редактура…')
+   }):null
+   for(const [n,group] of groups.entries()){
+    if(id!==run)return
+    if(!local&&i===index)statusLine('Перевод '+(results.length+1)+' / '+groups.length+' · первая загрузка модели может занять несколько минут')
+    const ru=local?local[n]:await comicTranslation(group.text)
+    if(id!==run)return
+    if(sensible(group.text,ru)&&(/[а-яё]/i.test(ru)||local&&ru.trim()))results.push({...group,ru})
+   }
+   if(id!==run||collection!==pages)return
+   const layoutAt=performance.now()
+   const fitted=results.filter(g=>letterLayout(g,ctx))
+   fitted.missed=groups.length-fitted.length;fitted.detected=groups;fitted.transcript=results
+   fitted.failed=groups.length-results.length
+   fitted.timing=(local?.recovered?' · Повторная обработка':'')+' · Поиск '+(ready.ms?(ready.ms/1000).toFixed(1)+' с':'из памяти')+' · Перевод '+((performance.now()-translatedAt)/1000).toFixed(1)+' с'+(finder==='neural'&&paddleBackend?' · '+paddleBackend:'')
+   if(key&&groups.length&&results.length===groups.length)void savedPage(key,{groups,results})
+   cache.set(i,fitted)
+   logResult(i,fitted,'automatic',{ocrMs:Math.round(ready.ms||0),translationMs:Math.round(layoutAt-translatedAt),layoutMs:Math.round(performance.now()-layoutAt),recovered:!!local?.recovered})
+   if(i===index&&!loading)displayPage();else updateProgress();if(cache.size===pages.length)$('ahead').hidden=true
+  }
+ }catch(e){
+  trace('queueError',activePage,{reason:failureKind(e)})
+  console.error(e);inference?.terminate();inference=null;pageOCR=null
+  if(id===run){paused=true;$('auto').disabled=false;$('ahead').textContent='Продолжить';statusLine(e.message?.startsWith('Ollama:')?e.message:'Не удалось обработать страницу. Проверьте интернет и память, затем повторите.')}
+ }finally{if(lookahead){await lookahead.task;lookahead=null}processing=false;if(mode&&!paused&&book===pages&&cache.size<pages.length)setTimeout(pump,50)}
+}
+const memory=new Map()
+function phrases(text){
+ const parts=text.match(/.+?(?:[!?]+[”"']?(?=\s|$)|[.]+[”"']?(?=\s|$)|$)/g)||[text]
+ const result=[]
+ for(const raw of parts){
+  const last=result[result.length-1]
+  if(last&&/(?:\b(?:mr|mrs|ms|prof|dr|st|sr|jr|capt|gen)|\b[A-Z])\.$/i.test(last))result[result.length-1]+=' '+raw.trim()
+  else if(raw.trim())result.push(raw.trim())
+ }
+ return result
+}
+let serial=Promise.resolve()
+function comicTranslation(text){
+ const input=sentence(cleanLine(text))
+ if(memory.has(input))return Promise.resolve(memory.get(input))
+ const translate=async()=>{
+  const parts=phrases(input)
+  let output=[]
+  for(const phrase of parts){
+   let result=memory.get(phrase)
+   if(!result){
+    result=(await neuralText(phrase)).trim().replace(/\s+([!?.,])/g,'$1')
+    if(!/[а-яё]/i.test(result))result=(await neuralText(phrase.toUpperCase())).trim()
+    if(!/[а-яё]/i.test(result)||result.length>Math.max(48,phrase.length*3.5))return ''
+    memory.set(phrase,result)
+   }
+   output.push(result)
+  }
+  const ru=output.join(' ')
+  if(ru)memory.set(input,ru)
+  return ru
+ }
+ const answer=serial.then(translate)
+ serial=answer.catch(()=>{inference?.terminate();inference=null})
+ return answer
+}
+function openReview(i){
+ const list=cache.get(index)
+ if(!list||!list.length)return
+ const elem=$('cue')
+ elem.replaceChildren(...list.map((g,n)=>new Option((n+1)+' · '+g.text.slice(0,48),n)))
+ elem.value=i
+ elem.onchange=()=>{
+  const g=list[+elem.value]
+  $('english').value=g.text;$('russian').value=g.ru;$('reviewStatus').textContent=''
+ }
+ elem.onchange()
+ $('proof').showModal()
+}
+$('review').onclick=()=>openReview(0)
+$('redo').onclick=async()=>{
+ const input=$('english').value.trim(),id=$('cue').value
+ if(!input)return
+ $('reviewStatus').textContent='Переводим…'
+ try{
+  const translated=localEngine?(await localLines([{text:input}],index))[0]:await comicTranslation(input)
+  if(!translated)throw Error()
+  if($('cue').value===id){$('russian').value=translated;$('reviewStatus').textContent='Проверьте результат'}
+ }catch{$('reviewStatus').textContent='Модель недоступна. Можно ввести перевод вручную.'}
+}
+$('saveCue').onclick=()=>{
+ const g=cache.get(index)[+$('cue').value],ru=$('russian').value.trim(),text=$('english').value.trim()
+ if(!text||!ru||!letterLayout({...g,text,ru},ctx)){$('reviewStatus').textContent='Сократите реплику, чтобы она поместилась.';return}
+ Object.assign(g,{text,ru});trace('correction',index,{cues:[logCue(g,+$('cue').value)]});memory.set(sentence(cleanLine(text)),ru)
+ visible=true;displayPage();$('proof').close()
+}
+c.addEventListener('click',e=>{
+ if(!e.shiftKey||active||!visible||$('panel').open||!cache.has(index))return
+ const r=c.getBoundingClientRect(),x=(e.clientX-r.left)*c.width/r.width,y=(e.clientY-r.top)*c.height/r.height
+ const n=cache.get(index).findIndex(g=>x>=g.x0&&x<g.x1&&y>=g.y0&&y<g.y1)
+ if(n>=0)openReview(n)
+})
+async function assemble({cols,rows,w,h,tiles}){
+ const paper=document.createElement('canvas');paper.width=w;paper.height=h
+ const d=paper.getContext('2d')
+ if(tiles.length!==cols*rows)throw Error()
+ for(let i=0;i<tiles.length;i++){
+  const x=i%cols,y=Math.floor(i/cols),im=await createImageBitmap(await (await fetch(tiles[i])).blob())
+  const l=Math.round(x*w/cols),t=Math.round(y*h/rows)
+  d.drawImage(im,l,t,Math.round((x+1)*w/cols)-l,Math.round((y+1)*h/rows)-t)
+  im.close()
+ }
+ return new Promise(resolve=>paper.toBlob(resolve,'image/jpeg',.97))
+}
+window.receivePage=async payload=>{
+ try{
+  let list=[]
+  if(payload.tiles)list.push(await assemble(payload))
+  else for(const url of payload.images){
+   if(!/^data:image\/(jpeg|png);base64,/.test(url))throw Error()
+   list.push(await (await fetch(url)).blob())
+  }
+  if(!list[0])throw Error()
+  list.note='Com-x.life · ';list.title=payload.title||'Com-x.life'
+  const onlineTurn=Boolean(pages.note);pages=list;await show(0,onlineTurn);if(pages===list&&!c.hidden&&!plan)$('auto').click()
+ }catch{msg('Не удалось собрать страницу целиком. Попробуйте открыть её ещё раз.')}
+}
+if(window.desktop)window.desktop.onPage(window.receivePage)
+let fullScan=localStorage.getItem('fullScan')==='yes'
+let finder=fullScan?'classic':localStorage.getItem('neuralSearch')==='yes'?'neural':'auto'
+$('finder').value=finder
+let editing=localStorage.getItem('editPass')==='yes'
+let quality=localStorage.getItem('quality')||(editing?'full':'smart')
+$('quality').value=quality
+let localEngine=''
+if(window.desktop?.ollama){
+ $('local').hidden=false
+ try{localEngine=localStorage.getItem('ollamaModel')||''}catch{}
+ if(localEngine)$('localModel').value=localEngine
+ function explain(){
+  $('qualityHint').textContent=$('localModel').value==='translategemma:4b'?'Экспериментальный перевод по одной реплике без редактуры. Сложные имена могут теряться.':{
+   fast:'Один проход. Сохраняется проверка пропусков и имён.',
+   smart:'Повторная редактура длинных и сомнительных реплик. Короткие фразы обычно переводятся за один проход.',
+   full:'Все реплики проходят литературную редактуру. Самый долгий режим.'
+  }[$('quality').value]
+ }
+ explain()
+ $('quality').onchange=()=>{
+  $('localModel').value=$('quality').value==='fast'?'qwen3:4b':'qwen3:8b'
+  check()
+ }
+ const badge=()=>$('local').textContent=localEngine||'Ollama'
+ badge()
+ async function check(op='tags'){
+  if($('localModel').value==='translategemma:4b')$('quality').value='fast'
+  explain()
+  $('quality').disabled=true
+  $('useLocal').disabled=$('checkLocal').disabled=$('localModel').disabled=true
+  $('pullLocal').hidden=true
+  $('localInfo').textContent=op==='pull'?'Загрузка модели. Не закрывайте приложение…':'Проверка…'
+  try{
+   const r=await window.desktop.ollama(op,$('localModel').value)
+   $('localInfo').textContent=r.error||(r.installed?'Модель готова к работе.':'Ollama запущена. Скачайте модель.')
+   $('useLocal').disabled=!r.installed
+   $('pullLocal').hidden=!!r.error||r.installed
+  }finally{$('quality').disabled=$('checkLocal').disabled=$('localModel').disabled=false}
+ }
+ $('local').onclick=()=>{$('localPanel').showModal()
+  if(!pageOCR){
+   pageOCR=readerOCR()
+   pageOCR.catch(()=>{pageOCR=null})
+  }
+  if(!$('checkLocal').disabled)check()}
+ $('checkLocal').onclick=()=>check()
+ $('localModel').onchange=()=>check()
+ $('pullLocal').onclick=()=>check('pull')
+ function choose(value){
+  if(finder!==$('finder').value)detectedPages.clear()
+  finder=$('finder').value;fullScan=finder==='classic'
+  localStorage.setItem('fullScan',fullScan?'yes':'no')
+  localStorage.setItem('neuralSearch',finder==='neural'?'yes':'no')
+  quality=$('quality').value;editing=quality==='full'
+  localStorage.setItem('quality',quality)
+  localStorage.setItem('editPass',editing?'yes':'no')
+  localEngine=value;badge()
+  try{localStorage.setItem('ollamaModel',value)}catch{}
+  $('localPanel').close();endPlan();run++;cache.clear();memory.clear();$('auto').disabled=false;$('auto').click()
+ }
+ $('useLocal').onclick=()=>choose($('localModel').value)
+ $('resetLocal').onclick=()=>choose('')
+}
+// Retry only generation failures. A disconnected server must still pause the queue.
+async function guardedBatch(texts,context,id,page){
+ const output=Array(texts.length).fill(null)
+ let remaining=6, recovered=false
+ async function part(start,end,retrying){
+  if(id!==run||remaining<=0)return
+  remaining--
+  const op=retrying&&end-start===1?'repair':'chat'
+  let reply
+  try{reply=await measuredCall(page,op,texts.slice(start,end),retrying?[]:context,{attempt:6-remaining,from:start+1,to:end})}
+  catch(e){reply={error:String(e)}}
+  if(id!==run)return
+  if(Array.isArray(reply?.ru)&&reply.ru.length===end-start){
+   reply.ru.forEach((v,k)=>output[start+k]=v)
+   return
+  }
+  if(!reply?.retryable&&!Array.isArray(reply?.ru)&&!/token repeat limit|prediction aborted|repetit(?:ion|ive)/i.test(reply?.error||'')){
+   throw Error('Ollama: '+String(reply?.error||'нет ответа').replace(/^(Ollama:\s*)+/i,''))
+  }
+  recovered=true
+  if(page===index)statusLine('Страница '+(page+1)+' · Повторяем перевод небольшими группами…')
+  if(end-start===1){
+   if(!retrying)await part(start,end,true)
+   return
+  }
+  const middle=start+Math.ceil((end-start)/2)
+  await part(start,middle,true)
+  await part(middle,end,true)
+ }
+ await part(0,texts.length,false)
+ return {output,recovered}
+}
+async function localLines(groups,i,preview){
+ const currentRun=run
+ let result=[]
+ const prev=(cache.get(i-1)?.transcript||[]).slice(-3).map(g=>g.text.slice(0,150))
+ for(let start=0;start<groups.length;){
+  const chunk=[]
+  let length=0
+  while(start<groups.length&&length+groups[start].text.length<1450&&chunk.length<20){
+   const text=cleanLine(groups[start++].text);chunk.push(text);length+=text.length
+  }
+  if(!chunk.length){result.push('');start++;continue}
+  const masked=chunk.map(protectNames)
+  const key=JSON.stringify([quality,editing,localEngine,prev,chunk,$('pairs').value])
+  if(localCache.has(key)){result.push(...localCache.get(key));continue}
+  if(currentRun!==run)return []
+  const {output:lines,recovered}=await guardedBatch(masked.map(m=>m.text),prev,currentRun,i)
+  if(currentRun!==run)return []
+  if(recovered)result.recovered=true
+  const prior=cache.get(i-1)?.transcript||[]
+  const acceptable=(v,j)=>validLine(masked[j].text,v)&&!prior.some(g=>g.ru===v&&g.text!==chunk[j]&&chunk[j].length>15)
+  const bad=lines.map((line,j)=>acceptable(line,j)?-1:j).filter(j=>j>=0)
+  if(bad.length&&!recovered){
+   const retry=await measuredCall(i,'chat',bad.map(j=>masked[j].text),[],{stage:'validation',cues:bad.map(n=>start-chunk.length+n+1)})
+   if(retry.ru?.length===bad.length)bad.forEach((j,k)=>lines[j]=retry.ru[k])
+  }
+  const translated=lines.map((line,j)=>acceptable(line,j)?masked[j].restore(line):'')
+  const selected=[]
+  if(localEngine!=='translategemma:4b')chunk.forEach((src,j)=>{
+   const ru=translated[j]
+   if(recovered&&!ru)return
+   if(editing||quality==='smart'&&(!ru||bad.includes(j)||src.length>=78||masked[j].names.length>1||
+    /[a-z]{3,}/i.test(ru)||ru.length<src.length*.53||ru.length>src.length*1.85||/[!?].+[!?]/.test(src)))selected.push(j)
+  })
+  if(selected.length){
+   if(currentRun!==run)return []
+   trace('draft',i,{cues:translated.map((ru,j)=>logCue({ru},start-chunk.length+j))})
+   preview?.(result.concat(translated))
+   const review=await measuredCall(i,'edit',selected.map(j=>({english:chunk[j],draft:translated[j],names:masked[j].names})),prev,{cues:selected.map(n=>start-chunk.length+n+1)}).catch(()=>({}))
+   if(review.ru?.length===selected.length)review.ru.forEach((line,k)=>{
+    const j=selected[k]
+    if(!sensible(chunk[j],line)||prior.some(g=>g.ru===line&&g.text!==chunk[j]&&chunk[j].length>15)||!/[а-яё]/i.test(line)||/\[\[|[a-z]{3,} [a-z]{3,}/i.test(line))return
+    if(masked[j].names.every(n=>line.toLowerCase().includes(n.toLowerCase().slice(0,Math.max(3,n.length-1)))))translated[j]=line.trim()
+   })
+  }
+  if(currentRun!==run)return []
+  if(translated.every(Boolean))localCache.set(key,translated)
+  result.push(...translated)
+ }
+ return result
+}
+const detectedPages=new Map(),localCache=new Map()
+$('pairs').value=localStorage.getItem('heroNames')??"Charles=Чарльз\nX-Men=Люди Икс\nShi'ar=Ши’ар\nStorm=Шторм\nRogue=Шельма\nWolverine=Росомаха\nCyclops=Циклоп\nBeast=Зверь\nNightcrawler=Ночной Змей\nGambit=Гамбит\nColossus=Колосс\nCharles Xavier=Чарльз Ксавьер\nProfessor X=Профессор Икс\nXavier=Ксавьер\nKitty=Китти\nIllyana=Ильяна\nLilandra=Лиландра\nLockheed=Локхид\nOroro=Ороро\nLogan=Логан\nPeter=Питер\nJean Grey=Джин Грей\nSpider-Man=Человек-паук"
+$('names').onclick=()=>$('dictionary').showModal()
+$('applyNames').onclick=()=>{localStorage.setItem('heroNames',$('pairs').value);$('dictionary').close();msg('Для применения повторите перевод страницы.')}
+function protectNames(input){
+ const pairs=$('pairs').value.split('\n').map(t=>t.split('=').map(x=>x.trim())).filter(a=>/^[a-z '-]+$/i.test(a[0])&&a[1]).sort((a,b)=>b[0].length-a[0].length)
+ const names=[]
+ let text=input
+ for(const [en,ru] of pairs){
+  const re=new RegExp('\\b'+en+'\\b','gi')
+  text=text.replace(re,()=>{names.push(ru);return '[[N'+names.length+']]'})
+ }
+ return {text,names,restore:s=>s.replace(/\[\s*\[\s*[NН]\s*(\d+)\s*\]\s*\]/gi,(m,i)=>names[i-1]||m)}
+}
+function quiet(on){
+ document.body.classList.toggle('quiet',on)
+ $('restore').hidden=!on
+ scrollTo(0,0);sizePaper()
+}
+function fullscreen(){
+ if(document.fullscreenElement)document.exitFullscreen()
+ else document.documentElement.requestFullscreen().catch(()=>quiet(true))
+}
+document.addEventListener('fullscreenchange',()=>quiet(!!document.fullscreenElement))
+$('full').onclick=fullscreen
+$('clean').onclick=()=>quiet(true)
+$('restore').onclick=()=>document.fullscreenElement?document.exitFullscreen():quiet(false)
+document.addEventListener('keydown',e=>{
+ if($('reader').hidden||document.querySelector('dialog[open]')||e.repeat)return
+ if(e.key==='F11'){e.preventDefault();fullscreen()}
+ if(e.code==='KeyH')quiet(!document.body.classList.contains('quiet'))
+ if(e.key==='Escape'&&!document.fullscreenElement)quiet(false)
+})
+
+let libraryDB,lookahead,unpacking
+async function savedPage(key,value){
+ try{
+  libraryDB??=new Promise((resolve,reject)=>{
+   const r=indexedDB.open('KadrTranslations',1)
+   r.onupgradeneeded=()=>r.result.createObjectStore('pages')
+   r.onsuccess=()=>resolve(r.result)
+   r.onerror=()=>reject(r.error)
+  })
+  const db=await libraryDB
+  return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('pages',value?'readwrite':'readonly'),s=tx.objectStore('pages')
+   const r=key===null?s.clear():value?s.put(value,key):s.get(key)
+   tx.oncomplete=()=>resolve(key===null?true:r.result)
+   tx.onabort=()=>reject(tx.error)
+  })
+ }catch{return undefined}
+}
+$('forget').onclick=async()=>msg(await savedPage(null,true)?'Кэш на диске очищен.':'Не удалось очистить кэш.')
+let warmModel='',warmTime=0
+function warmOllama(){
+ if(!localEngine||!window.desktop?.warm||warmModel===localEngine&&Date.now()-warmTime<1200000)return
+ warmTime=Date.now();warmModel=localEngine
+ window.desktop.warm(localEngine).catch(()=>{warmTime=0})
+}
+async function preparePage(collection,i,id){
+ let file=collection[i],key,ocrKey
+ if(file?.async){
+  file=await (unpacking?.id===id&&unpacking.i===i?unpacking.task:null)||await file.async('blob')
+ }
+ try{
+  const hash=file?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).join('.'):'demo'+i
+  ocrKey="ocr100:"+finder+hash
+  key=JSON.stringify([100,finder,quality,editing,localEngine,$('pairs').value,hash])
+  if(!detectedPages.has(i)){
+   const saved=await savedPage(key)
+   if(saved){trace('cache',i,{stage:'translated'});return saved}
+   const cached=await savedPage(ocrKey)
+   if(cached?.length){trace('cache',i,{stage:'ocr'});return {key,groups:cached}}
+  }
+ }catch{}
+ if(id!==run)return {}
+ if(detectedPages.has(i))return {key,groups:detectedPages.get(i)}
+ const started=performance.now()
+ warmOllama()
+ const frame=await renderPage(file,i)
+ if(id!==run)return {}
+ if(collection[i+1]?.async&&!cache.has(i+1))unpacking={id,i:i+1,task:collection[i+1].async('blob').catch(()=>null)}
+ pageOCR??=readerOCR()
+ trace('ocrStart',i,{width:frame.width,height:frame.height})
+ const groups=await readFrame(frame,await pageOCR,()=>id===run,(done,total)=>{
+  if(i===index&&id===run)statusLine('Поиск реплик · '+done+' / '+total)
+ },d=>trace('ocrUnplaced',i,d))
+ trace('ocrEnd',i,{ms:Math.round(performance.now()-started),count:groups.length,backend:finder==='neural'?paddleBackend:'Tesseract',cues:groups.map(logCue)})
+ if(ocrKey&&groups.length&&id===run)void savedPage(ocrKey,groups)
+ return {key,groups,ms:performance.now()-started}
+}
+function sensible(src,line){
+ if(typeof line!=='string'||!line.trim())return false
+ const count=t=>t.replace(/[^a-zа-яё]/gi,'').length
+ const n=count(src),m=count(line)
+ return m>=Math.floor(n*.27)&&m<=Math.max(24,n*3)&&!/(.{6,})\1{2}/i.test(line)
+}
+function validLine(src,line){
+ if(typeof line!=='string'||!line.trim())return false
+ const marks=t=>(t.match(/\[\[N\d+\]\]/g)||[]).sort().join()
+ const plain=t=>t.replace(/\[\[N\d+\]\]/g,'')
+ return sensible(src,line)&&marks(src)===marks(line)&&(!/[a-z]{2}/i.test(plain(src))||/[а-яё]/i.test(plain(line)))&&!/[a-z]{2,}\s+[a-z]{2,}/i.test(plain(line))
+}
+
+let logBook=0,requestNumber=0
+if(window.desktop?.log){
+ $('openJournal').hidden=false
+ $('openJournal').onclick=()=>$('journalPanel').showModal()
+ $('logText').checked=localStorage.getItem('logText')!=='no'
+ $('logText').onchange=()=>localStorage.setItem('logText',$('logText').checked?'yes':'no')
+ $('showJournal').onclick=async()=>{
+  const ok=await window.desktop.locateLog().catch(()=>false)
+  $('journalInfo').textContent=ok?'Файл выделен в Проводнике.':'Не удаётся записать журнал. Проверьте права на папку и место на диске.'
+ }
+ window.addEventListener('error',e=>trace('scriptError',index,{reason:e.error?.name||'resource',from:e.lineno,to:e.colno}))
+}
+function trace(event,i,info={}){
+ try{window.desktop?.log?.(event,{book:logBook,run,page:i+1,pages:pages.length,engine:localEngine||'OPUS-MT',mode:quality,search:finder,...info})}catch{}
+}
+function logCue(g,j){
+ const text=$('logText').checked
+ return {cue:j+1,x:g.x0,y:g.y0,right:g.x1,bottom:g.y1,confidence:Math.round(g.confidence)||undefined,lines:g.boxes?.length,originalChars:g.text?.length,translatedChars:g.ru?.length,en:text?g.text:undefined,ru:text?g.ru:undefined}
+}
+function logResult(i,list,stage,extra={}){
+ if(!window.desktop?.log)return
+ try{
+  const groups=list.detected||list,rows=list.transcript||list
+  const cues=groups.map((g,j)=>{
+   const row=rows.find(r=>r.x0===g.x0&&r.y0===g.y0)
+   const placed=list.some(r=>r.x0===g.x0&&r.y0===g.y0)
+   return {...logCue(row||g,j),placed,status:!row?'noTranslation':placed?'placed':'noFit'}
+  })
+  trace('pageResult',i,{stage,count:groups.length,placed:list.length,missed:list.missed,failed:list.failed,cues,...extra})
+ }catch{}
+}
+function failureKind(error){
+ const s=String(error?.message||error||'')
+ if(/repeat limit|prediction aborted/i.test(s))return 'token_repeat_limit'
+ if(/timeout|тайм|не ответила/i.test(s))return 'timeout_or_offline'
+ if(/memory|памят/i.test(s))return 'memory'
+ if(/json|формат/i.test(s))return 'invalid_format'
+ if(/model|модел/i.test(s))return 'model'
+ return 'other'
+}
+async function measuredCall(page,op,lines,previous,info={}){
+ const request=++requestNumber,t=performance.now()
+ trace('request',page,{request,stage:op,count:lines.length,...info})
+ try{
+  const reply=await window.desktop.ollama(op,localEngine,lines,previous,{request,page:page+1})
+  trace('response',page,{request,stage:op,ms:Math.round(performance.now()-t),status:reply?.error?'error':reply?.retryable?'incomplete':'ok',reason:reply?.error?failureKind(reply.error):undefined,count:reply?.ru?.length})
+  return reply
+ }catch(e){trace('response',page,{request,stage:op,status:'error',reason:failureKind(e),ms:Math.round(performance.now()-t)});throw e}
+}
