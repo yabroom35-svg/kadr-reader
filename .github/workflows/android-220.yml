@@ -1,0 +1,25 @@
+name: Android 2.2.0
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/android-220.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  installer:
+    if: github.ref == 'refs/heads/main' && github.repository == 'yabroom35-svg/kadr-reader'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: e62de2844cb727b7bff236c772f4cac680e0e203
+          path: mobile
+          persist-credentials: false
+      - name: Verify and attach signed Android installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "c91ea20ac461d7f06386d95dfc87f2c29cabd8baf212de6636c4e2aed2d18408  mobile/Kadr-2.2.0.apk" | sha256sum -c -
+          gh release upload v2.2.0 mobile/Kadr-2.2.0.apk
