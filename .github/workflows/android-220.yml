@@ -22,4 +22,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "c91ea20ac461d7f06386d95dfc87f2c29cabd8baf212de6636c4e2aed2d18408  mobile/Kadr-2.2.0.apk" | sha256sum -c -
-          gh release upload v2.2.0 mobile/Kadr-2.2.0.apk
+          gh release upload --repo yabroom35-svg/kadr-reader v2.2.0 mobile/Kadr-2.2.0.apk
