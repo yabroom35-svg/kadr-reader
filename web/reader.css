@@ -109,3 +109,78 @@ button.corner:active{cursor:grabbing}
 .quiet #desk .corner:hover{opacity:.7}
 #restore{position:fixed;top:0;left:50%;transform:translateX(-50%);opacity:0;z-index:12}
 #restore:hover,#restore:focus{opacity:1}
+
+/* Compact reader */
+:root{color-scheme:dark}
+header{padding:7px 4vw}
+#logo{font-size:27px}
+header .site{display:none}
+#customize,.right .open{font-size:13px;min-height:36px;padding:6px 12px}
+#intro{min-height:calc(100dvh - 55px);display:flex;flex-direction:column;justify-content:center}
+#splash{width:min(100%,1090px);margin:0 auto;padding:36px 6%;grid-template-columns:1fr 46%;gap:5%}
+#jacket{border:3px solid #fff9eb;transform:rotate(2deg);box-shadow:6px 7px var(--yellow)}
+#jacket img{aspect-ratio:1.24;object-fit:cover;max-height:56vh}
+#jacket.personal img{object-fit:contain;background:#0b1328}
+#copy h1{font-size:clamp(40px,5.8vw,74px);margin:17px 0}
+.actions{margin:24px 0 10px}
+.actions>*{padding:10px 15px;min-height:42px;font-size:14px}
+#demo{right:8px;bottom:8px;font-size:13px;min-height:32px;padding:3px 10px;transform:rotate(-3deg)}
+#demo span{font-size:18px}
+#intro aside{border:none;margin:0 auto;padding:8px 12px 22px;font-size:12px;color:#a4b5d1}
+body:has(#reader:not([hidden])) header{display:none}
+#tools{padding:4px 8px;gap:6px;flex-wrap:nowrap;justify-content:center;z-index:8}
+#tools button,#tools .open,#tools select,#tools a{min-height:34px;padding:5px 10px;font:600 13px system-ui;border-radius:6px;white-space:nowrap}
+#tools .pager button,#tools #full,#tools #larger,#tools #smaller{font-size:19px;padding:1px 10px}
+#tools #goHome{font:italic 1000 23px Arial;color:var(--yellow);text-shadow:2px 2px #bb2840;background:none;border:none;padding:0 6px}
+#tools #full{font-size:23px}
+#count{font-size:12px;min-width:48px}
+#progress{font-size:12px;padding:3px 8px;max-height:3.4em;overflow:auto}
+#progress:empty{display:none}
+#more{position:absolute;right:10px;top:calc(100% + 5px);max-height:calc(100dvh - 64px);width:min(390px,96vw);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;overflow:auto;padding:12px;border:1px solid #415981;background:#101c37;box-shadow:0 14px 30px #0009;border-radius:12px}
+#tools #more>*{width:100%;min-height:41px;text-align:center;white-space:normal;overflow-wrap:anywhere;padding:6px}
+#more .site{display:grid;place-items:center}
+#more #zoomBar{grid-column:1/-1;justify-content:center}
+#appearance{width:min(430px,95vw);padding:18px;border-radius:15px}
+#appearance h3{margin:6px 0 21px;font-size:22px}
+#appearance button,#appearance .open,#appearance select{font-size:14px;min-height:40px;padding:7px 10px}
+#appearance .closeLook{float:right;font-size:21px;line-height:1}
+.pickrow,#handControls,#artPick{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#handControls{flex-wrap:wrap}
+#handControls>*{flex:1;white-space:nowrap;min-width:130px}
+#appearance #artPick{justify-content:flex-start;gap:15px;margin-bottom:16px}
+#artPreview{width:74px;height:48px;object-fit:contain;background:#060b1c}
+#appearance .pickrow button{background:none;color:#afc6ee;border:0;font-size:12px}
+#gripPreview{margin:10px 0 4px;width:100%;background:repeating-conic-gradient(#304466 0 25%,#243655 0 50%) 0/22px 22px;border-radius:8px;touch-action:none;cursor:crosshair}
+#handSize{width:50%;accent-color:var(--yellow)}
+#handEditor .pickrow{margin:10px 0;font-size:14px}
+#finishLook{width:100%}
+#lookStatus{font-size:13px}
+dialog{max-height:90dvh;overscroll-behavior:contain}
+@media(max-width:790px){
+ #splash{display:flex;gap:23px;padding:20px 5% 23px}
+ #copy h1{font-size:clamp(36px,10.5vw,54px);margin:9px 0}
+ #copy .actions{margin:15px 0 7px}
+ #copy .actions>*{padding:8px 11px;font-size:13px}
+ #jacket{width:min(87%,350px)}
+ #jacket img{max-height:34dvh}
+ #tools{justify-content:space-between;gap:3px;padding:3px 5px}
+ #tools button,#tools .pager button,#tools #full{min-width:36px;min-height:40px;padding:3px 6px}
+ #tools #goHome{padding:0;font-size:20px}
+ #tools #auto{font-size:12px}
+ #tools .pager{gap:2px}
+ #tools #count{min-width:38px;font-size:11px}
+ #progress{font-size:11px}
+ #more{right:2vw}
+ #restore{opacity:.7;min-height:31px;padding:4px 10px;font-size:12px}
+}
+@media(max-width:365px){#tools #full{display:none}}
+@media(max-height:520px) and (orientation:landscape){
+ #splash{display:grid;padding:14px 5%;gap:4%}
+ #copy h1{font-size:32px}
+ #jacket img{max-height:57dvh}
+ #intro aside{display:none}
+}
+#tools>button,#tools .pager button,#tools #zoomBar button{height:36px;line-height:1}
+#tools #extra{padding-inline:9px}
+@media(max-width:790px){#tools>button,#tools .pager button{height:40px}}
+#tools #more #zoomBar{padding:0}

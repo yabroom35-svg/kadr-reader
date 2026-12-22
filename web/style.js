@@ -625,6 +625,7 @@ function quiet(on){
  scrollTo(0,0);sizePaper()
 }
 function fullscreen(){
+ if(window.KadrBridge){quiet(!document.body.classList.contains('quiet'));return}
  if(document.fullscreenElement)document.exitFullscreen()
  else document.documentElement.requestFullscreen().catch(()=>quiet(true))
 }

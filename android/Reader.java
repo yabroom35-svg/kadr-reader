@@ -207,8 +207,10 @@ public class Reader extends Activity{
    public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams params){
     if(files!=null)files.onReceiveValue(null);files=cb;
     Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+    String[] types=params.getAcceptTypes();
+    if(types.length>0&&types[0].startsWith("image/"))i.setType("image/*");
     i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
-    startActivityForResult(i,1);return true;
+    try{startActivityForResult(i,1);}catch(android.content.ActivityNotFoundException ex){files=null;cb.onReceiveValue(null);}return true;
    }
   });
   setContentView(layout);library(false);reader.loadUrl(origin+"index.html");
@@ -221,5 +223,5 @@ public class Reader extends Activity{
    else if(data.getData()!=null)urls=new Uri[]{data.getData()};
   }files.onReceiveValue(urls);files=null;
  }
- public void onBackPressed(){if(capturing)return;if(site.getVisibility()==View.VISIBLE){if(site.canGoBack())site.goBack();else library(false);}else super.onBackPressed();}
+ public void onBackPressed(){if(capturing)return;if(site.getVisibility()==View.VISIBLE){if(site.canGoBack())site.goBack();else library(false);}else reader.evaluateJavascript("Boolean(window.readerBack && window.readerBack())",value->{if(!"true".equals(value))finish();});}
 }

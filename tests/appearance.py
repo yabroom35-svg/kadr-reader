@@ -1,0 +1,53 @@
+"""Run from project root with Chromium and playwright installed. No live account is required."""
+from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
+import threading,functools,os,shutil
+from playwright.sync_api import sync_playwright
+http=ThreadingHTTPServer(('127.0.0.1',0),functools.partial(SimpleHTTPRequestHandler,directory=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','web')))
+threading.Thread(target=http.serve_forever,daemon=True).start()
+with sync_playwright() as pw:
+ b=pw.chromium.launch(executable_path=shutil.which('chromium'))
+ p=b.new_page(viewport={'width':412,'height':892},has_touch=True,is_mobile=True)
+ p.set_default_timeout(6000)
+ errors=[]
+ p.on('pageerror',lambda e:errors.append(str(e)))
+ p.goto(f'http://127.0.0.1:{http.server_port}/')
+ p.screenshot(path='/tmp/mobile-home.png')
+ print(errors,flush=True)
+ p.tap('#customize')
+ p.set_input_files('#artFile','web/cover.png')
+ p.wait_for_function("!!localStorage.getItem('art21')")
+ import base64
+ png=p.evaluate("""()=>{const el=document.createElement('canvas');el.width=500;el.height=300;const d=el.getContext('2d');d.fillStyle='gold';d.fillRect(50,50,380,110);return el.toDataURL().split(',')[1]}""")
+ p.set_input_files('#handFile',{'name':'test.png','mimeType':'image/png','buffer':base64.b64decode(png)})
+ p.wait_for_function("control.value==='personal'")
+ assert p.evaluate('handImage.width===380&&handImage.height===110')
+ p.tap('#gripPreview')
+ p.tap('#mirrorHand')
+ p.tap('#finishLook')
+ p.reload()
+ p.wait_for_function("control.value==='personal'&&settings.mirror&&settings.x>.4")
+ p.tap('#demo')
+ p.wait_for_function('!loading&&!c.hidden')
+ p.screenshot(path='/tmp/mobile-page.png')
+ p.tap('#extra')
+ p.screenshot(path='/tmp/mobile-more.png')
+ p.tap('#lookReader')
+ p.tap('#finishLook')
+ p.tap('#next')
+ p.wait_for_function("index===1&&!loading")
+ p.wait_for_timeout(800)
+ assert p.evaluate("readerBack()&&$('reader').hidden")
+ p.tap('#customize')
+ p.tap('#resetHand');p.tap('#resetArt')
+ assert p.evaluate("!localStorage.getItem('hand21')&&!localStorage.getItem('art21')")
+ p.tap('#finishLook')
+ for w,h in [(320,640),(412,892),(892,412),(1440,850)]:
+  p.set_viewport_size({'width':w,'height':h})
+  p.click('#demo')
+  p.wait_for_function('!loading&&!c.hidden')
+  p.wait_for_timeout(300);print(w,p.evaluate("[innerWidth,document.documentElement.scrollWidth,$('tools').clientHeight,$('tools').scrollWidth]"),flush=True)
+  assert p.evaluate("document.documentElement.scrollWidth<=innerWidth&&$('tools').clientHeight<=52")
+  p.click('#goHome')
+ assert not errors,errors
+ b.close()
+http.shutdown()

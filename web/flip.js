@@ -90,21 +90,150 @@ function theme(){
  if(/night|ноч|веном|venom|batman|бэтмен|тьм/i.test(title))return 'night'
  return Object.keys(styles)[Array.from(title).reduce((h,v)=>(h*31+v.charCodeAt(0))>>>0,0)%4]
 }
-control.onchange=()=>{try{localStorage.setItem('kadrGlove',control.value==='personal'?'auto':control.value)}catch{}}
-$('handFile').onchange=async e=>{
- const f=e.target.files[0]
- if(!f)return
- try{
-  const im=await createImageBitmap(f)
-  handImage?.close();handImage=im
-  if(!control.querySelector('option[value=personal]'))control.add(new Option('Своя рука','personal'))
-  control.value='personal'
- }catch{msg('Выберите изображение PNG или WebP.')}
+const menu=$('more'),appearance=$('appearance'),gripCanvas=$('gripPreview')
+function closeTools(){menu.hidden=true;$('extra').setAttribute('aria-expanded','false')}
+function compactBar(){
+ const narrow=innerWidth<=790
+ for(const id of ['local','zoomBar','fit']){
+  if(narrow)menu.append($(id))
+  else $('tools').insertBefore($(id),$('full'))
+ }
+ sizePaper()
 }
+compactBar()
+addEventListener('resize',compactBar)
+$('goHome').onclick=()=>{$('logo').click()}
+document.addEventListener('click',e=>{
+ if(e.target.closest('#extra'))return
+ if(!menu.hidden&&(!menu.contains(e.target)||e.target.closest('button:not(#zoomBar button),a,label')))closeTools()
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeTools()})
+window.readerBack=()=>{
+ const modal=document.querySelector('dialog[open]')
+ if(modal)modal.close()
+ else if(!menu.hidden)closeTools()
+ else if(document.body.classList.contains('quiet'))$('restore').click()
+ else if(!$('reader').hidden)$('goHome').click()
+ else return false
+ return true
+}
+const settings={x:.08,y:.48,scale:100,mirror:false}
+let previewRect
+function storeLook(key,value){
+ try{
+  if(value===null)localStorage.removeItem(key)
+  else localStorage.setItem(key,value)
+  $('lookStatus').textContent='Сохранено на устройстве'
+  return true
+ }catch{$('lookStatus').textContent='Не удалось сохранить. Выберите картинку меньшего размера.';return false}
+}
+function showArt(url){
+ $('coverArt').src=$('artPreview').src=url||'cover.png'
+ $('jacket').classList.toggle('personal',!!url)
+}
+function drawHand(g,x,y,w,h){
+ g.save()
+ g.translate(x+(settings.mirror?w:0),y)
+ if(settings.mirror)g.scale(-1,1)
+ g.drawImage(handImage,0,0,w,h)
+ g.restore()
+}
+function previewHand(){
+ $('handEditor').hidden=!handImage||control.value!=='personal'
+ if($('handEditor').hidden)return
+ const g=gripCanvas.getContext('2d'),s=Math.min(720/handImage.width,260/handImage.height)
+ const w=handImage.width*s,h=handImage.height*s,x=(760-w)/2,y=(300-h)/2
+ previewRect={x,y,w,h}
+ g.clearRect(0,0,760,300)
+ drawHand(g,x,y,w,h)
+ g.beginPath();g.arc(x+w*settings.x,y+h*settings.y,12,0,Math.PI*2)
+ g.lineWidth=8;g.strokeStyle='#111';g.stroke();g.lineWidth=5;g.strokeStyle='#ffdc2b';g.stroke()
+ $('handSize').value=settings.scale;$('handValue').textContent=settings.scale+'%'
+}
+function saveGrip(){storeLook('grip21',JSON.stringify(settings));previewHand()}
+function pickGrip(e){
+ if(!previewRect)return
+ const rect=gripCanvas.getBoundingClientRect(),{x,y,w,h}=previewRect
+ settings.x=clamp(((e.clientX-rect.left)*760/rect.width-x)/w,0,1)
+ settings.y=clamp(((e.clientY-rect.top)*300/rect.height-y)/h,0,1)
+ previewHand()
+}
+gripCanvas.onpointerdown=e=>{gripCanvas.setPointerCapture(e.pointerId);pickGrip(e)}
+gripCanvas.onpointermove=e=>{if(gripCanvas.hasPointerCapture(e.pointerId))pickGrip(e)}
+gripCanvas.onpointerup=saveGrip
+$('handSize').oninput=e=>{settings.scale=Number(e.target.value);saveGrip()}
+$('mirrorHand').onclick=()=>{settings.mirror=!settings.mirror;settings.x=1-settings.x;saveGrip()}
+control.onchange=()=>{storeLook('kadrGlove',control.value);previewHand()}
+function mountHand(image){
+ handImage=image
+ if(!control.querySelector('[value=personal]'))control.add(new Option('Моя рука','personal'))
+}
+$('customize').onclick=$('lookReader').onclick=()=>{
+ closeTools();$('lookStatus').textContent='';previewHand();appearance.showModal()
+}
+$('resetArt').onclick=()=>{storeLook('art21',null);showArt(null)}
+$('resetHand').onclick=()=>{
+ handImage=null;control.value='auto';control.querySelector('[value=personal]')?.remove()
+ storeLook('hand21',null);storeLook('grip21',null);control.onchange()
+}
+for(const id of ['artFile','handFile'])$(id).onchange=async e=>{
+ const f=e.target.files[0];e.target.value=''
+ if(!f)return
+ const hand=id==='handFile'
+ let im
+ try{
+  $('lookStatus').textContent='Подготовка изображения…'
+  if(f.size>32*1024*1024)throw Error('Выберите файл до 32 МБ.')
+  im=await createImageBitmap(f)
+  const tmp=document.createElement('canvas'),g=tmp.getContext('2d')
+  const scale=Math.min(1,(hand?1600:1280)/Math.max(im.width,im.height))
+  tmp.width=Math.max(1,Math.round(im.width*scale));tmp.height=Math.max(1,Math.round(im.height*scale))
+  if(!hand){g.fillStyle='#0b1328';g.fillRect(0,0,tmp.width,tmp.height)}
+  g.drawImage(im,0,0,tmp.width,tmp.height)
+  if(!hand){
+   const url=tmp.toDataURL('image/jpeg',.89)
+   if(storeLook('art21',url))showArt(url)
+   return
+  }
+  // Ignore transparent margins, including stray near-transparent pixels.
+  const W=tmp.width,H=tmp.height,p=g.getImageData(0,0,W,H).data
+  let l=W,r=-1,t=H,b=-1
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(p[4*(y*W+x)+3]>24){
+   l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+  }
+  if(r<=l||b<=t)throw Error('Картинка прозрачная. Выберите другую руку.')
+  const crop=document.createElement('canvas'),w=r-l+1,h=b-t+1,k=Math.min(1,840/Math.max(w,h))
+  crop.width=Math.max(1,Math.round(w*k));crop.height=Math.max(1,Math.round(h*k))
+  crop.getContext('2d').drawImage(tmp,l,t,w,h,0,0,crop.width,crop.height)
+  let sum=0,n=0
+  for(let y=t;y<=b;y++)for(let x=l;x<=l+Math.floor(.05*w);x++)if(p[4*(y*W+x)+3]>64){sum+=y-t;n++}
+  if(!storeLook('hand21',crop.toDataURL('image/png')))return
+  Object.assign(settings,{x:.025,y:n?sum/n/h:.5,scale:100,mirror:false})
+  mountHand(crop);control.value='personal';control.onchange();saveGrip()
+ }catch(err){$('lookStatus').textContent=err.name==='Error'?err.message:'Не удалось открыть картинку. Попробуйте PNG.'}
+ finally{im?.close()}
+}
+try{
+ showArt(localStorage.getItem('art21'))
+ const url=localStorage.getItem('hand21'),mode=localStorage.getItem('kadrGlove')
+ control.value=mode==='personal'?'auto':mode||'auto'
+ if(url){
+  const image=new Image()
+  image.onload=()=>{
+   if(localStorage.getItem('hand21')!==url)return
+   mountHand(image);Object.assign(settings,JSON.parse(localStorage.getItem('grip21')||'{}'))
+   if(localStorage.getItem('kadrGlove')==='personal')control.value='personal'
+   previewHand()
+  }
+  image.src=url
+ }
+}catch{}
 function glove(g,x,y,k,grip,style){
  g.save();g.translate(x,y);g.rotate(-.32+grip*.26);g.scale(k,k)
  if(style==='personal'&&handImage){
-  g.drawImage(handImage,-14,-36,98,98*handImage.height/handImage.width);g.restore();return
+  const scale=Math.min(255/handImage.width,120/handImage.height)*settings.scale/100
+  const w=handImage.width*scale,h=handImage.height*scale
+  drawHand(g,-settings.x*w,-settings.y*h,w,h);g.restore();return
  }
  const [base,light,shadow,cuff,trim]=styles[style]||styles.volt
  const ink='#091026'
@@ -217,7 +346,7 @@ function createTurn(old,forward,manual){
   g.fillStyle=shade;g.fillRect(0,-big,big,2*big)
   g.restore()
   const k=Math.min(1.03*ratio,W/365)
-  if(2*D*a<W+120*k)glove(g,W-2*a*D-16*k+slide*60*k,gripHeight-2*b*D-40*k,k,1-slide,hand)
+  if(2*D*a<W+120*k)glove(g,W-2*a*D-(hand==='personal'?0:16*k)+slide*60*k,gripHeight-2*b*D-(hand==='personal'?0:40*k),k,1-slide,hand)
   g.restore()
  }
 }
