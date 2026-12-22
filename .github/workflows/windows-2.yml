@@ -1,4 +1,4 @@
-name: Windows 2.0.0
+name: Windows 2.0.1
 on:
   push:
     branches: [main]
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 01e786ae712af6c75cf08327ac87a5339b538c23
+          ref: 7d11f77dc9b7b3665da01182b9841c3756c1599f
           persist-credentials: false
       - name: Build Windows installer
         working-directory: windows
@@ -24,9 +24,9 @@ jobs:
           curl -fLSs --retry 3 https://github.com/electron/electron/releases/download/v39.2.7/electron-v39.2.7-win32-x64.zip -o /tmp/electron.zip
           echo "3464537fa4be6b7b073f1c9b694ac2eb1f632d6ec36f6eeac9e00d8a279f188c  /tmp/electron.zip" | sha256sum -c -
           bash build.sh /tmp/electron.zip
-          mv Kadr-Setup-x64.exe Kadr-Setup-2.0.0-x64.exe
-          7z t Kadr-Setup-2.0.0-x64.exe
+          mv Kadr-Setup-x64.exe Kadr-Setup-2.0.1-x64.exe
+          7z t Kadr-Setup-2.0.1-x64.exe
       - name: Attach installer to existing release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v2.0.0 windows/Kadr-Setup-2.0.0-x64.exe
+        run: gh release upload v2.0.1 windows/Kadr-Setup-2.0.1-x64.exe
