@@ -1,4 +1,4 @@
-name: Windows 2.0.1
+name: Windows and Android 2.1.0
 on:
   push:
     branches: [main]
@@ -12,9 +12,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          ref: 7d11f77dc9b7b3665da01182b9841c3756c1599f
+          ref: 56fa6643e0b7f3f958adfe7203ae59471f31074e
           persist-credentials: false
       - name: Build Windows installer
         working-directory: windows
@@ -24,9 +24,20 @@ jobs:
           curl -fLSs --retry 3 https://github.com/electron/electron/releases/download/v39.2.7/electron-v39.2.7-win32-x64.zip -o /tmp/electron.zip
           echo "3464537fa4be6b7b073f1c9b694ac2eb1f632d6ec36f6eeac9e00d8a279f188c  /tmp/electron.zip" | sha256sum -c -
           bash build.sh /tmp/electron.zip
-          mv Kadr-Setup-x64.exe Kadr-Setup-2.0.1-x64.exe
-          7z t Kadr-Setup-2.0.1-x64.exe
+          mv Kadr-Setup-x64.exe Kadr-Setup-2.1.0-x64.exe
+          7z t Kadr-Setup-2.1.0-x64.exe
       - name: Attach installer to existing release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v2.0.1 windows/Kadr-Setup-2.0.1-x64.exe
+        run: gh release upload v2.1.0 windows/Kadr-Setup-2.1.0-x64.exe
+      - uses: actions/checkout@v6
+        with:
+          ref: 7a18637441e67e68e760f321d5566fae9688bd7c
+          path: mobile
+          persist-credentials: false
+      - name: Verify and attach signed Android installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "89c7f4b166b8dd1401f490c4ab44965578a5e9a580e05128a564d535af0860b2  mobile/Kadr-2.1.0.apk" | sha256sum -c -
+          gh release upload v2.1.0 mobile/Kadr-2.1.0.apk
