@@ -7,6 +7,7 @@ vm.runInNewContext(source.slice(source.indexOf("ipcMain.handle('ollama'")),{
  fetch:async(url,opts)=>{
   const body=JSON.parse(opts.body)
   requests.push(body)
+  if(body.messages[1]?.content.includes('LIMIT_TEST'))return {ok:true,json:async()=>({done_reason:'length',message:{content:'{"1":"...'}})}
   const content=body.model==='translategemma:4b'?'Привет!':JSON.stringify({'2':'Мир','1':'Привет'})
   return {ok:true,json:async()=>({message:{content}})}
  }
@@ -24,5 +25,8 @@ vm.runInNewContext(source.slice(source.indexOf("ipcMain.handle('ollama'")),{
  assert.equal(requests[3].messages[1].images[0],'/9j/test')
  await handler(null,'chat','qwen3:8b',['Hello'],[],{image:'/9j/test'})
  assert.equal(requests[4].messages[1].images,undefined)
+ const limited=await handler(null,'chat','qwen3-vl:4b',['LIMIT_TEST'],[])
+ assert.equal(limited.reason,'length')
+ assert.equal(limited.retryable,true)
  console.log('Ollama payloads OK')
 })()

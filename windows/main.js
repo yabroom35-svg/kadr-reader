@@ -192,10 +192,12 @@ ipcMain.handle('ollama',async(e,op,model,lines,previous,meta)=>{
   const data=await r.json();stats(data)
   if(!r.ok||data.error)return {error:'Ollama: '+String(data.error||r.status).slice(0,180)}
   if(pull)return {installed:data.status==='success'}
-  if(data.done_reason==='length'||!data.message?.content)return {retryable:true}
+  const limited=data.done_reason==='length'
+  if(!data.message?.content||limited&&op==='repair')return {retryable:true,reason:limited?'length':'empty'}
   if(op==='repair')return {ru:[data.message.content.trim()]}
   let answer
-  try{answer=JSON.parse(data.message.content)}catch{return {retryable:true}}
+  try{answer=JSON.parse(data.message.content)}catch{return {retryable:true,reason:limited?'length':'json'}}
+  if(limited&&!ids.every(k=>typeof answer?.[k]==='string'&&answer[k].trim()))return {retryable:true,reason:'length'}
   if(!answer||typeof answer!=='object')return {retryable:true}
   const ru=ids.map(k=>answer[k]??answer['cue_'+k])
   if(ru.every(v=>typeof v!=='string'||!v.trim()))return {retryable:true}

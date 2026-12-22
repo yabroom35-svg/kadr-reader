@@ -194,7 +194,7 @@ async function pump(){
    if(ready.error)throw ready.error
    const {groups,key}=ready
    detectedPages.set(i,groups)
-   if(ready.results){
+   if(ready.results&&(!ready.preparedEngine||ready.preparedEngine===localEngine)){
     const fitted=ready.results.filter(g=>letterLayout(g,ctx))
     cache.set(i,Object.assign(fitted,{detected:groups,transcript:ready.results,missed:groups.length-fitted.length,timing:' · Из кэша'}))
     logResult(i,cache.get(i),'disk')
@@ -230,8 +230,8 @@ async function pump(){
    const fitted=results.filter(g=>letterLayout(g,ctx))
    fitted.missed=groups.length-fitted.length;fitted.detected=groups;fitted.transcript=results
    fitted.failed=groups.length-results.length
-   fitted.timing=(local?.recovered?' · Повторная обработка':'')+' · Поиск '+(ready.ms?(ready.ms/1000).toFixed(1)+' с':'из памяти')+' · Перевод '+((performance.now()-translatedAt)/1000).toFixed(1)+' с'+(finder==='neural'&&paddleBackend?' · '+paddleBackend:'')
-   if(key&&groups.length&&results.length===groups.length)void savedPage(key,{groups,results})
+   fitted.timing=(backupActive?' · Резерв '+localEngine:'')+(local?.recovered?' · Повторная обработка':'')+' · Поиск '+(ready.ms?(ready.ms/1000).toFixed(1)+' с':'из памяти')+' · Перевод '+((performance.now()-translatedAt)/1000).toFixed(1)+' с'+(finder==='neural'&&paddleBackend?' · '+paddleBackend:'')
+   if(key&&ready.preparedEngine===localEngine&&groups.length&&results.length===groups.length)void savedPage(key,{groups,results})
    cache.set(i,fitted)
    logResult(i,fitted,'automatic',{ocrMs:Math.round(ready.ms||0),translationMs:Math.round(layoutAt-translatedAt),layoutMs:Math.round(performance.now()-layoutAt),recovered:!!local?.recovered})
    if(i===index&&!loading)displayPage();else updateProgress();if(cache.size===pages.length)$('ahead').hidden=true
@@ -369,7 +369,7 @@ $('finder').value=finder
 let editing=localStorage.getItem('editPass')==='yes'
 let quality=localStorage.getItem('quality')||(editing?'full':'smart')
 $('quality').value=quality
-let localEngine=''
+let localEngine='',backupActive=false
 if(window.desktop?.ollama){
  $('local').hidden=false
  try{localEngine=localStorage.getItem('ollamaModel')||''}catch{}
@@ -422,7 +422,7 @@ if(window.desktop?.ollama){
   quality=$('quality').value;editing=quality==='full'
   localStorage.setItem('quality',quality)
   localStorage.setItem('editPass',editing?'yes':'no')
-  localEngine=value;badge()
+  localEngine=value;backupActive=false;badge()
   try{localStorage.setItem('ollamaModel',value)}catch{}
   $('localPanel').close();endPlan();run++;cache.clear();memory.clear();$('auto').disabled=false;$('auto').click()
  }
@@ -430,6 +430,22 @@ if(window.desktop?.ollama){
  $('resetLocal').onclick=()=>choose('')
 }
 // Retry only generation failures. A disconnected server must still pause the queue.
+async function switchFromVision(id,page,reason){
+ for(const model of ['qwen3:8b','qwen3:4b']){
+  if(id!==run)return false
+  const check=await window.desktop.ollama('tags',model).catch(()=>null)
+  if(id!==run)return false
+  if(!check?.installed)continue
+  localEngine=model
+  backupActive=true
+  $('localModel').value=model
+  $('local').textContent=model+' · резерв'
+  trace('response',page,{stage:'fallback',status:'switched',reason})
+  statusLine('Qwen3-VL не завершила ответ. Повторяем через '+model+'…')
+  return true
+ }
+ throw Error('Ollama: Qwen3-VL не завершила перевод. В Ollama выберите Qwen3 8B или 4B и нажмите «Скачать модель».')
+}
 async function guardedBatch(texts,context,id,page,names=[],image){
  const output=Array(texts.length).fill(null)
  let remaining=6, recovered=false
@@ -441,6 +457,12 @@ async function guardedBatch(texts,context,id,page,names=[],image){
   try{reply=await measuredCall(page,op,texts.slice(start,end),retrying?[]:context,{image:retrying?undefined:image,attempt:6-remaining,from:start+1,to:end,nameHints:names.slice(start,end)})}
   catch(e){reply={error:String(e)}}
   if(id!==run)return
+  if(localEngine==='qwen3-vl:4b'&&(reply?.retryable||/token repeat limit|prediction aborted/i.test(reply?.error||''))){
+   if(!await switchFromVision(id,page,reply.reason||'incomplete'))return
+   image=undefined
+   remaining=6
+   return part(start,end,false)
+  }
   if(Array.isArray(reply?.ru)&&reply.ru.length===end-start){
    reply.ru.forEach((v,k)=>output[start+k]=v)
    return
@@ -510,6 +532,7 @@ async function localLines(groups,i,preview){
   const prev=offset?history.concat(groups.slice(Math.max(0,offset-2),offset).map(g=>cleanLine(g.text).slice(0,140))):history
   const masked=chunk.map(protectNames)
   const fixed=chunk.map((t,j)=>issue.fixes?.[fixKey(t)]||(masked[j].names.length?'':fixedCaption(t)))
+  const batchEngine=localEngine
   const key=JSON.stringify([quality,editing,localEngine,prev,chunk,fixed,$('pairs').value,localEngine==='qwen3-vl:4b'?[logBook,i]:null])
   if(localCache.has(key)){result.push(...localCache.get(key));continue}
   if(currentRun!==run)return []
@@ -532,6 +555,10 @@ async function localLines(groups,i,preview){
   const prior=cache.get(i-1)?.transcript||[]
   const acceptable=(v,j)=>validLine(masked[j].text,v)&&!prior.some(g=>g.ru===v&&g.text!==chunk[j]&&chunk[j].length>15)
   const bad=send.filter(j=>!acceptable(lines[j],j))
+  if(localEngine==='qwen3-vl:4b'&&bad.length&&bad.length===send.length){
+   if(!await switchFromVision(currentRun,i,'validation'))return []
+   return localLines(groups,i,preview)
+  }
   if(bad.length&&!recovered){
    // Never repeat a failed whole page with identical parameters.
    const split=bad.length>=4&&bad.length*2>=send.length
@@ -568,7 +595,7 @@ async function localLines(groups,i,preview){
    })
   }
   if(currentRun!==run)return []
-  if(translated.every(Boolean))localCache.set(key,translated)
+  if(batchEngine===localEngine&&translated.every(Boolean))localCache.set(key,translated)
   result.push(...translated)
  }
  return result
@@ -639,22 +666,23 @@ function warmOllama(){
 }
 async function preparePage(collection,i,id){
  let file=collection[i],key,ocrKey
+ const preparedEngine=localEngine
  if(file?.async){
   file=await (unpacking?.id===id&&unpacking.i===i?unpacking.task:null)||await file.async('blob')
  }
  try{
   const hash=file?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).join('.'):'demo'+i
   ocrKey="ocr200:"+finder+hash
-  key=JSON.stringify([200,issueKey(),JSON.stringify(issueData()),finder,quality,editing,localEngine,$('pairs').value,hash])
+  key=JSON.stringify([201,issueKey(),JSON.stringify(issueData()),finder,quality,editing,localEngine,$('pairs').value,hash])
   if(!detectedPages.has(i)){
    const saved=await savedPage(key)
-   if(saved){trace('cache',i,{stage:'translated'});return saved}
+   if(saved){trace('cache',i,{stage:'translated'});return {...saved,preparedEngine}}
    const cached=await savedPage(ocrKey)
-   if(cached?.length){trace('cache',i,{stage:'ocr'});return {key,groups:cached}}
+   if(cached?.length){trace('cache',i,{stage:'ocr'});return {key,groups:cached,preparedEngine}}
   }
  }catch{}
  if(id!==run)return {}
- if(detectedPages.has(i))return {key,groups:detectedPages.get(i)}
+ if(detectedPages.has(i))return {key,groups:detectedPages.get(i),preparedEngine}
  const started=performance.now()
  warmOllama()
  const frame=await renderPage(file,i)
@@ -668,7 +696,7 @@ async function preparePage(collection,i,id){
  },d=>trace('ocrUnplaced',i,d))
  trace('ocrEnd',i,{ms:Math.round(performance.now()-started),count:groups.length,backend:finder==='neural'?paddleBackend:finder==='auto'&&paddleBackend==='PP-OCRv5'?'Tesseract + PP-OCRv5':'Tesseract',cues:groups.map(logCue)})
  if(ocrKey&&groups.length&&id===run)void savedPage(ocrKey,groups)
- return {key,groups,ms:performance.now()-started}
+ return {key,groups,preparedEngine,ms:performance.now()-started}
 }
 function sensible(src,line){
  if(typeof line!=='string'||!line.trim())return false
@@ -730,7 +758,7 @@ async function measuredCall(page,op,lines,previous,info={}){
  trace('request',page,{request,stage:op,count:lines.length,...diagnostics})
  try{
   const reply=await window.desktop.ollama(op,localEngine,lines,previous,{request,page:page+1,nameHints,image})
-  trace('response',page,{request,stage:op,ms:Math.round(performance.now()-t),status:reply?.error?'error':reply?.retryable?'incomplete':'ok',reason:reply?.error?failureKind(reply.error):undefined,count:reply?.ru?.length})
+  trace('response',page,{request,stage:op,ms:Math.round(performance.now()-t),status:reply?.error?'error':reply?.retryable?'incomplete':'ok',reason:reply?.error?failureKind(reply.error):reply?.reason,count:reply?.ru?.length})
   return reply
  }catch(e){trace('response',page,{request,stage:op,status:'error',reason:failureKind(e),ms:Math.round(performance.now()-t)});throw e}
 }
