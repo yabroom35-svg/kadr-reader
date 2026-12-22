@@ -2,7 +2,7 @@ function readerOCR(){
  const lib=new URL('lib/',location.href).href
  const create=()=>Tesseract.createWorker('eng',1,{workerPath:lib+'worker.js',corePath:lib+'core.js',langPath:lib,cacheMethod:'none'})
  const primary=create()
- if(!window.desktop)return primary
+ if(!window.desktop&&!(window.phoneLocal&&localEngine))return primary
  const secondary=create().catch(()=>null)
  return primary.then(worker=>{
   worker.sparse=secondary
@@ -370,7 +370,8 @@ let editing=localStorage.getItem('editPass')==='yes'
 let quality=localStorage.getItem('quality')||(editing?'full':'smart')
 $('quality').value=quality
 let localEngine='',backupActive=false
-if(window.desktop?.ollama){
+const translatorHost=window.desktop||window.phoneLocal
+if(translatorHost?.ollama){
  $('local').hidden=false
  try{localEngine=localStorage.getItem('ollamaModel')||''}catch{}
  if(localEngine)$('localModel').value=localEngine
@@ -383,7 +384,7 @@ if(window.desktop?.ollama){
  }
  explain()
  $('quality').onchange=()=>{
-  if($('localModel').value!=='qwen3-vl:4b')$('localModel').value=$('quality').value==='fast'?'qwen3:4b':'qwen3:8b'
+  if(!window.phoneLocal&&$('localModel').value!=='qwen3-vl:4b')$('localModel').value=$('quality').value==='fast'?'qwen3:4b':'qwen3:8b'
   check()
  }
  const badge=()=>$('local').textContent=localEngine||'Ollama'
@@ -396,14 +397,14 @@ if(window.desktop?.ollama){
   $('pullLocal').hidden=true
   $('localInfo').textContent=op==='pull'?'Загрузка модели. Не закрывайте приложение…':'Проверка…'
   try{
-   const r=await window.desktop.ollama(op,$('localModel').value)
-   $('localInfo').textContent=r.error||(r.installed?'Модель готова к работе.':'Ollama запущена. Скачайте модель.')
+   const r=await translatorHost.ollama(op,$('localModel').value)
+   $('localInfo').textContent=r.error||(r.installed?'Модель готова к работе.':window.phoneLocal?'В Termux выполните ollama pull '+$('localModel').value:'Ollama запущена. Скачайте модель.')
    $('useLocal').disabled=!r.installed
-   $('pullLocal').hidden=!!r.error||r.installed
+   $('pullLocal').hidden=!!window.phoneLocal||!!r.error||r.installed
   }finally{$('quality').disabled=$('checkLocal').disabled=$('localModel').disabled=false}
  }
  $('local').onclick=()=>{$('story').value=issueData().story||'';$('localPanel').showModal()
-  if(!pageOCR){
+  if(!window.phoneLocal&&!pageOCR){
    pageOCR=readerOCR()
    pageOCR.catch(()=>{pageOCR=null})
   }
@@ -433,7 +434,7 @@ if(window.desktop?.ollama){
 async function switchFromVision(id,page,reason){
  for(const model of ['qwen3:8b','qwen3:4b']){
   if(id!==run)return false
-  const check=await window.desktop.ollama('tags',model).catch(()=>null)
+  const check=await translatorHost.ollama('tags',model).catch(()=>null)
   if(id!==run)return false
   if(!check?.installed)continue
   localEngine=model
@@ -758,7 +759,7 @@ async function measuredCall(page,op,lines,previous,info={}){
  const request=++requestNumber,t=performance.now()
  trace('request',page,{request,stage:op,count:lines.length,...diagnostics})
  try{
-  const reply=await window.desktop.ollama(op,localEngine,lines,previous,{request,page:page+1,nameHints,image})
+  const reply=await translatorHost.ollama(op,localEngine,lines,previous,{request,page:page+1,nameHints,image})
   trace('response',page,{request,stage:op,ms:Math.round(performance.now()-t),status:reply?.error?'error':reply?.retryable?'incomplete':'ok',reason:reply?.error?failureKind(reply.error):reply?.reason,count:reply?.ru?.length})
   return reply
  }catch(e){trace('response',page,{request,stage:op,status:'error',reason:failureKind(e),ms:Math.round(performance.now()-t)});throw e}

@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.util.Base64;
 import java.io.*;
 public class Reader extends Activity{
+ private static final java.util.concurrent.ExecutorService queue=java.util.concurrent.Executors.newSingleThreadExecutor();
  WebView reader,site; LinearLayout bar;
  ValueCallback<Uri[]> files;
  String origin="https://appassets.androidplatform.net/";
@@ -18,6 +19,40 @@ public class Reader extends Activity{
   return "https".equals(u.getScheme()) && h!=null && (h.equals("com-x.life")||h.endsWith(".com-x.life"));
  }
  class KadrBridge {
+  @JavascriptInterface public void localRequest(int id,String op,String body){
+   queue.execute(()->{
+    java.net.HttpURLConnection c=null;
+    String result="null";
+    try{
+     boolean tags="tags".equals(op);
+     if(!tags){
+      if(!"chat".equals(op)||body.length()>200000)throw new IOException();
+      org.json.JSONObject req=new org.json.JSONObject(body);
+      String model=req.getString("model");
+      if(!model.equals("qwen3:4b")&&!model.equals("qwen3:8b"))throw new IOException();
+     }
+     c=(java.net.HttpURLConnection)new java.net.URL("http://127.0.0.1:11434/api/"+op).openConnection(java.net.Proxy.NO_PROXY);
+     c.setInstanceFollowRedirects(false);
+     c.setConnectTimeout(4000);c.setReadTimeout(tags?5000:600000);
+     if(!tags){
+      c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
+      try(OutputStream out=c.getOutputStream()){out.write(body.getBytes("UTF-8"));}
+     }
+     int status=c.getResponseCode();
+     try(InputStream in=status>=400?c.getErrorStream():c.getInputStream()){
+      ByteArrayOutputStream buf=new ByteArrayOutputStream();
+      byte[] chunk=new byte[8192];int n;
+      while((n=in.read(chunk))!=-1){
+       if(buf.size()+n>524288)throw new IOException();
+       buf.write(chunk,0,n);
+      }
+      result=org.json.JSONObject.quote(buf.toString("UTF-8"));
+     }
+    }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
+    final String js="window.localReply("+id+","+result+")";
+    runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())reader.evaluateJavascript(js,null);});
+   });
+  }
   private String key="";
   private int remaining=0;
   @JavascriptInterface public synchronized boolean configure(String value,int limit){
@@ -199,8 +234,8 @@ public class Reader extends Activity{
    public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
     String url=r.getUrl().toString();if(!url.startsWith(origin))return null;
     String name=url.substring(origin.length());
-    if(!name.matches("index[.]html|lib/((worker|core|zip|tesseract)[.]js|eng[.]traineddata[.]gz)|(style|lettering|flip|cloud)[.]js|reader[.]css|cover[.]png|Neucha[.]ttf"))return new WebResourceResponse("text/plain","UTF-8",null);
-    try{return new WebResourceResponse(name.endsWith("gz")?"application/octet-stream":name.endsWith("png")?"image/png":name.endsWith("css")?"text/css":name.endsWith("js")?"application/javascript":name.endsWith("ttf")?"font/ttf":"text/html","UTF-8",getAssets().open(name));}catch(IOException e){return null;}
+    if(!name.matches("index[.]html|ai/(read[.]js|ort[.]webgpu[.]min[.]js|ort-wasm-simd-threaded[.]jsep[.](mjs|wasm)|(det|rec)[.]onnx)|lib/((worker|core|zip|tesseract)[.]js|eng[.]traineddata[.]gz)|(style|lettering|flip|cloud)[.]js|reader[.]css|cover[.]png|Neucha[.]ttf"))return new WebResourceResponse("text/plain","UTF-8",null);
+    try{return new WebResourceResponse(name.endsWith(".wasm")?"application/wasm":name.endsWith(".onnx")||name.endsWith("gz")?"application/octet-stream":name.endsWith("png")?"image/png":name.endsWith("css")?"text/css":name.endsWith("js")?"application/javascript":name.endsWith("ttf")?"font/ttf":"text/html","UTF-8",getAssets().open(name));}catch(IOException e){return null;}
    }
   });
   reader.setWebChromeClient(new WebChromeClient(){

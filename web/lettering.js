@@ -112,7 +112,7 @@ function groupLines(lines){
 }
 async function readFrame(frame,ocr,valid,progress,diagnose){
  const source=fullScan?frame:textStrips(frame),out=[]
- if(source!==frame&&window.desktop&&localStorage.getItem('neuralSearch')==='yes'){
+ if(source!==frame&&(window.desktop||window.phoneLocal&&localEngine)&&localStorage.getItem('neuralSearch')==='yes'){
   try{
    const boxes=await paddleFrame(frame)
    for(const b of boxes){
@@ -212,7 +212,7 @@ async function readFrame(frame,ocr,valid,progress,diagnose){
   }
  }
  // Revisit faint lines before they are discarded, especially inside captions.
- if(window.desktop&&finder==='auto'&&valid()){
+ if((window.desktop||window.phoneLocal&&localEngine)&&finder==='auto'&&valid()){
   const weak=data.lines.filter(({bbox:a,text,confidence})=>{
    const h=a.y1-a.y0,w=a.x1-a.x0
    if(h<9||h>52||w<2*h||w>32*h||out.some(g=>intersects(g,a,0)))return false
@@ -228,7 +228,7 @@ async function readFrame(frame,ocr,valid,progress,diagnose){
   }catch(e){console.warn('PP-OCRv5',e)}
  }
  const found=finishLines(frame,data,out)
- if(window.desktop&&finder==='auto'&&valid()){
+ if((window.desktop||window.phoneLocal&&localEngine)&&finder==='auto'&&valid()){
   try{await checkComicLines(frame,found)}catch(e){console.warn('PP-OCRv5',e);paddleBackend='Tesseract'}
  }
  for(const g of found){delete g.parts;g.text=cleanLine(g.text)}
