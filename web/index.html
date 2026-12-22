@@ -1,5 +1,5 @@
 <!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Кадр 1.0.3 · Читалка комиксов</title>
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Кадр 1.1.0 · Читалка комиксов</title>
 <style>
 @font-face{font-family:Neucha;src:url(Neucha.ttf)}
 details label{display:inline-block;font:14px system-ui;background:transparent;color:white;padding:5px}
@@ -39,7 +39,7 @@ a{color:#ffda57;font-weight:bold}nav button{padding:9px;font-size:14px}
 </section>
 <button id="restore" hidden>Показать панели</button><dialog id="journalPanel"><form method="dialog"><button style="float:right">Закрыть</button></form><h3>Журнал работы</h3><p>Log.txt сохраняется на этом компьютере. Проверьте содержимое перед отправкой. Когда размер достигнет 8 МБ, предыдущие записи останутся в Log.previous.txt.</p><p><label style="background:none;color:white"><input type="checkbox" id="logText"> Записывать текст комикса и перевод</label></p><p>Изменение действует на новые записи.</p><button id="showJournal" class="gold">Показать Log.txt в папке</button><p id="journalInfo"></p></dialog><dialog id="dictionary"><h3>Имена для Ollama</h3>Введите пары через знак =. Для английских имён укажите одинаковый текст с обеих сторон.<textarea rows="12" id="pairs"></textarea><button id="applyNames">Сохранить</button></dialog><dialog id="localPanel"><form method="dialog"><button style="float:right">Закрыть</button></form><h3>Ollama на ноутбуке</h3>
 <p>Режим перевода</p>
-<select id="quality"><option value="smart">Сбалансированный</option><option value="fast">Быстрый</option><option value="full">Максимальное качество</option></select>
+<select id="quality"><option value="smart">Умный</option><option value="fast">Быстрый</option><option value="full">Литературный</option></select>
 <p id="qualityHint"></p>
 <select id="localModel"><option value="qwen3:4b">Qwen3 4B · около 2,5 ГБ</option><option value="qwen3:8b">Qwen3 8B · около 5,2 ГБ</option><option value="translategemma:4b">TranslateGemma 4B · пробный</option></select>
 <p id="localInfo" role="status"></p><button id="checkLocal">Проверить</button> <button id="pullLocal" hidden>Скачать модель</button>

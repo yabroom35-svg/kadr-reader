@@ -56,6 +56,13 @@ function bubbleCrop(frame,a){
  return {crop,scale}
 }
 function cleanLine(t){
+ t=t.replace(/\b([A-Z]+)["”]\s*([sdt])\b/gi,"$1'$2")
+  .replace(/\b(DID|DO|WAS|IS|WOULD|COULD|SHOULD|HAVE|HAS)NT\b/g,"$1N'T")
+  .replace(/\bCOLOSSLIS\*/gi,"Colossus's")
+  .replace(/\b(GALACTUS|CHARLES|LOGAN|PETER) I!$/i,'$1!')
+  .replace(/\b([A-Z]{2,})\s*\/[,!.]*$/,'$1!')
+  .replace(/\b([a-z]{3,})-\s+(ing|tion|ment|ness|able|ously|porting)\b/gi,'$1$2')
+  .replace(/\bX\s*[-–]\s*MEN\b/gi,'X-MEN')
  t=t.replace(/([A-Z])_+(?=[A-Z])/g,'$1 ')
   .replace(/\b1S\b/g,'IS').replace(/\b17['’]S\b/g,"IT'S")
   .replace(/\b1 (?=(?:DIDN'T|RECOGNIZE|LOSE|WISH|GUESS|HATE|SAID|SEE|REMEMBER)\b)/g,'I ')

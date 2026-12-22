@@ -12,7 +12,7 @@ File /r "runtime\*.*"
 FileOpen $0 "$INSTDIR\Log.txt" a
 IfErrors log_done
 FileSeek $0 0 END
-FileWrite $0 "Kadr 1.0.3 | installation completed$\r$\n"
+FileWrite $0 "Kadr 1.1.0 | installation completed$\r$\n"
 FileClose $0
 log_done:
 WriteUninstaller "$INSTDIR\Uninstall.exe"

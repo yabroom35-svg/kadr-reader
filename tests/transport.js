@@ -18,5 +18,7 @@ vm.runInNewContext(source.slice(source.indexOf("ipcMain.handle('ollama'")),{
  assert.equal(requests[0].format,undefined)
  const b=await handler(null,'chat','qwen3:8b',['Hello','World'],[])
  assert.equal(b.ru.join(' '),'Привет Мир')
+ await handler(null,'chat','qwen3:8b',['[[N1]]!','Run!'],[],{nameHints:[['Шторм'],[]]})
+ assert.deepEqual(JSON.parse(requests[2].messages[1].content).cast,{'1':['Шторм']})
  console.log('Ollama payloads OK')
 })()

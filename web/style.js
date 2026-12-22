@@ -354,7 +354,7 @@ if(window.desktop?.ollama){
  function explain(){
   $('qualityHint').textContent=$('localModel').value==='translategemma:4b'?'Экспериментальный перевод по одной реплике без редактуры. Сложные имена могут теряться.':{
    fast:'Один проход. Сохраняется проверка пропусков и имён.',
-   smart:'Повторная редактура длинных и сомнительных реплик. Короткие фразы обычно переводятся за один проход.',
+   smart:'Выборочная проверка смысла, имён и связанных реплик с учётом соседних фраз.',
    full:'Все реплики проходят литературную редактуру. Самый долгий режим.'
   }[$('quality').value]
  }
@@ -404,7 +404,7 @@ if(window.desktop?.ollama){
  $('resetLocal').onclick=()=>choose('')
 }
 // Retry only generation failures. A disconnected server must still pause the queue.
-async function guardedBatch(texts,context,id,page){
+async function guardedBatch(texts,context,id,page,names=[]){
  const output=Array(texts.length).fill(null)
  let remaining=6, recovered=false
  async function part(start,end,retrying){
@@ -412,7 +412,7 @@ async function guardedBatch(texts,context,id,page){
   remaining--
   const op=retrying&&end-start===1?'repair':'chat'
   let reply
-  try{reply=await measuredCall(page,op,texts.slice(start,end),retrying?[]:context,{attempt:6-remaining,from:start+1,to:end})}
+  try{reply=await measuredCall(page,op,texts.slice(start,end),retrying?[]:context,{attempt:6-remaining,from:start+1,to:end,nameHints:names.slice(start,end)})}
   catch(e){reply={error:String(e)}}
   if(id!==run)return
   if(Array.isArray(reply?.ru)&&reply.ru.length===end-start){
@@ -435,10 +435,37 @@ async function guardedBatch(texts,context,id,page){
  await part(0,texts.length,false)
  return {output,recovered}
 }
+// Only complete, unambiguous captions bypass generation. Keep user terminology.
+function fixedCaption(t){
+ const key=t.toUpperCase().replace(/[.!?,…]+$/,'').trim()
+ const known={'A MOMENT LATER':'Мгновение спустя…','A MOMENT, LATER':'Мгновение спустя…',
+  'MOMENTS LATER':'Несколько мгновений спустя…','MEANWHILE':'Тем временем…',
+  'LATER THAT DAY':'Позже в тот же день…','THE NEXT DAY':'На следующий день…',
+  'TO BE CONTINUED':'Продолжение следует…','THE END':'Конец','BATTER UP':'К бите!',
+  'IS NOTHING SACRED':'Да у вас вообще нет ничего святого?!'}
+ return Object.hasOwn(known,key)?known[key]:''
+}
+function suspectMeaning(src,ru){
+ return /\b(?:miss(?:ed|es)?|nothing|nobody|unless|pitcher|batter|get a hit|great timing|touché|lawyer|gotta|kidding|give me a hand|no way)\b/i.test(src)||
+  /\b(?:not|never|no|cannot|\w+n't)\b/i.test(src)&&!/(?:^|\s)(?:не|нет|ни|никогда|никто|нельзя|без|ничего)(?=\s|$|[!?,.])/i.test(ru)||
+  /[a-z][а-яё]|[а-яё][a-z]|[a-z]{3,}/i.test(ru)
+}
+function preservesName(name,line){
+ const words=line.toLowerCase().match(/[а-яё]+/g)||[]
+ return (name.toLowerCase().match(/[а-яё]+/g)||[]).every(w=>{
+  if(w==='змей')return words.some(x=>/^зме(й|я|ю|ем|е)$/.test(x))
+  if(w==='люди')return words.some(x=>/^люд(и|ей|ям|ьми|ях)$/.test(x))
+  const stem=w.replace(/(?:ый|ий|ой|ей|ая|яя|ые|ие|[ьйаяыи])$/,'')
+  return words.some(x=>x===w||stem.length>=3&&x.startsWith(stem)||/ой$/.test(w)&&x.startsWith(stem)&&stem.length>=2)
+ })
+}
+function linkedCue(a,b){
+ return !!(a&&b&&(/(?:[,—-]|\b(?:THE|A|AND|OR|TO|WITH|OF|MY|YOUR|HIS|HER))$/i.test(a)||/^\.{2,}/.test(b)))
+}
 async function localLines(groups,i,preview){
  const currentRun=run
  let result=[]
- const prev=(cache.get(i-1)?.transcript||[]).slice(-3).map(g=>g.text.slice(0,150))
+ const history=(cache.get(i-1)?.transcript||[]).slice(-3).map(g=>cleanLine(g.text).slice(0,140)+' → '+(g.ru||'').slice(0,120))
  for(let start=0;start<groups.length;){
   const chunk=[]
   let length=0
@@ -446,15 +473,18 @@ async function localLines(groups,i,preview){
    const text=cleanLine(groups[start++].text);chunk.push(text);length+=text.length
   }
   if(!chunk.length){result.push('');start++;continue}
+  const offset=start-chunk.length
+  const prev=offset?groups.slice(Math.max(0,offset-3),offset).map(g=>cleanLine(g.text).slice(0,140)):history
   const masked=chunk.map(protectNames)
+  const fixed=chunk.map((t,j)=>masked[j].names.length?'':fixedCaption(t))
   const key=JSON.stringify([quality,editing,localEngine,prev,chunk,$('pairs').value])
   if(localCache.has(key)){result.push(...localCache.get(key));continue}
   if(currentRun!==run)return []
   // Keep original cue indices even when OCR noise is excluded from inference.
   const noise=t=>/^(?:[a-z]{1,2} +){5,}/i.test(t)&&t.split(/\s+/).every(w=>w.length<=3)
-  const send=masked.flatMap((m,j)=>noise(chunk[j])?[]:[j])
+  const send=masked.flatMap((m,j)=>noise(chunk[j])||fixed[j]?[]:[j])
   const lines=chunk.map(()=>''),normalize=v=>typeof v==='string'?v.replace(/\[\s*\[\s*[NН]\s*(\d+)\s*\]\s*\]/gi,'[[N$1]]').trim():''
-  const {output,recovered}=send.length?await guardedBatch(send.map(j=>masked[j].text),prev,currentRun,i):{output:[]}
+  const {output,recovered}=send.length?await guardedBatch(send.map(j=>masked[j].text),prev,currentRun,i,send.map(j=>masked[j].names)):{output:[]}
   send.forEach((j,n)=>lines[j]=normalize(output[n]))
   if(currentRun!==run)return []
   if(recovered)result.recovered=true
@@ -468,27 +498,32 @@ async function localLines(groups,i,preview){
    for(let n=0;n<bad.length;n+=size){
     if(currentRun!==run)return []
     const part=bad.slice(n,n+size)
-    const retry=await measuredCall(i,part.length===1?'repair':'chat',part.map(j=>masked[j].text),[],{stage:'validation',cues:part.map(j=>start-chunk.length+j+1)}).catch(()=>null)
+    const retry=await measuredCall(i,part.length===1?'repair':'chat',part.map(j=>masked[j].text),[],{stage:'validation',nameHints:part.map(j=>masked[j].names),cues:part.map(j=>start-chunk.length+j+1)}).catch(()=>null)
     if(retry?.ru?.length===part.length)part.forEach((j,k)=>lines[j]=normalize(retry.ru[k]))
    }
   }
-  const translated=lines.map((line,j)=>acceptable(line,j)?masked[j].restore(line):'')
+  const translated=lines.map((line,j)=>fixed[j]||(acceptable(line,j)?masked[j].restore(line):''))
   const selected=[]
   if(localEngine!=='translategemma:4b')chunk.forEach((src,j)=>{
    const ru=translated[j]
-   if(noise(src)||recovered&&!ru)return
-   if(editing||quality==='smart'&&(!ru||bad.includes(j)||src.length>=78||masked[j].names.length>1||
+   if(fixed[j]||noise(src)||recovered&&!ru)return
+   if(editing||quality==='smart'&&(!ru||bad.includes(j)||src.length>=78||suspectMeaning(src,ru)||
+    linkedCue(chunk[j-1],src)||linkedCue(src,chunk[j+1])||
+    masked[j].names.length>1||masked[j].names.length&&/\b(?:with|from|for|by|to|of|tell|ask|save|find|help|about|against)\b|'s\b/i.test(src)||
     /[a-z]{3,}/i.test(ru)||ru.length<src.length*.53||ru.length>src.length*1.85||/[!?].+[!?]/.test(src)))selected.push(j)
   })
   if(selected.length){
    if(currentRun!==run)return []
    trace('draft',i,{cues:translated.map((ru,j)=>logCue({ru},start-chunk.length+j))})
    preview?.(result.concat(translated))
-   const review=await measuredCall(i,'edit',selected.map(j=>({english:chunk[j],draft:translated[j],names:masked[j].names})),prev,{cues:selected.map(n=>start-chunk.length+n+1)}).catch(()=>({}))
+   const review=await measuredCall(i,'edit',selected.map(j=>({english:chunk[j],draft:translated[j],names:masked[j].names,
+    before:groups[offset+j-1]?.text.slice(-100),after:groups[offset+j+1]?.text.slice(0,100)})),prev,{cues:selected.map(n=>start-chunk.length+n+1)}).catch(()=>({}))
    if(review.ru?.length===selected.length)review.ru.forEach((line,k)=>{
     const j=selected[k]
     if(!sensible(chunk[j],line)||prior.some(g=>g.ru===line&&g.text!==chunk[j]&&chunk[j].length>15)||!/[а-яё]/i.test(line)||/\[\[|[a-z]{3,} [a-z]{3,}/i.test(line))return
-    if(masked[j].names.every(n=>line.toLowerCase().includes(n.toLowerCase().slice(0,Math.max(3,n.length-1)))))translated[j]=line.trim()
+    if(/[a-z][а-яё]|[а-яё][a-z]/i.test(line)||!masked[j].names.every(n=>preservesName(n,line)))return
+    if(translated[j]&&translated[j].length>40&&line.length<translated[j].length*.5)return
+    translated[j]=line.trim()
    })
   }
   if(currentRun!==run)return []
@@ -500,11 +535,16 @@ async function localLines(groups,i,preview){
 const detectedPages=new Map(),localCache=new Map()
 $('pairs').value=localStorage.getItem('heroNames')??"Charles=Чарльз\nX-Men=Люди Икс\nShi'ar=Ши’ар\nStorm=Шторм\nRogue=Шельма\nWolverine=Росомаха\nCyclops=Циклоп\nBeast=Зверь\nNightcrawler=Ночной Змей\nGambit=Гамбит\nColossus=Колосс\nCharles Xavier=Чарльз Ксавьер\nProfessor X=Профессор Икс\nXavier=Ксавьер\nKitty=Китти\nIllyana=Ильяна\nLilandra=Лиландра\nLockheed=Локхид\nOroro=Ороро\nLogan=Логан\nPeter=Питер\nJean Grey=Джин Грей\nSpider-Man=Человек-паук\nGalactus=Галактус\nAvengers=Мстители\nSebastian Shaw=Себастьян Шоу\nWolvie=Росомаха"
 $('names').onclick=()=>$('dictionary').showModal()
-$('applyNames').onclick=()=>{localStorage.setItem('heroNames',$('pairs').value);$('dictionary').close();msg('Для применения повторите перевод страницы.')}
+if(!localStorage.getItem('names110')){
+ const extra="\nWolvie=Росомаха\nGalactus=Галактус\nAvengers Mansion=Особняк Мстителей\nAvengers=Мстители\nIron Man=Железный человек\nCaptain America=Капитан Америка\nBatman=Бэтмен\nSuperman=Супермен\nWonder Woman=Чудо-женщина"
+ const existing=new Set($('pairs').value.split('\n').map(r=>r.split('=')[0].trim().toLowerCase()))
+ $('pairs').value+=extra.split('\n').filter(r=>r&&!existing.has(r.split('=')[0].toLowerCase())).map(r=>'\n'+r).join('')
+}
+$('applyNames').onclick=()=>{localStorage.setItem('heroNames',$('pairs').value);localStorage.setItem('names110','1');$('dictionary').close();msg('Для применения повторите перевод страницы.')}
 function protectNames(input){
  const pairs=$('pairs').value.split('\n').map(t=>t.split('=').map(x=>x.trim())).filter(a=>/^[a-z '-]+$/i.test(a[0])&&a[1]).sort((a,b)=>b[0].length-a[0].length)
  const names=[]
- let text=input
+ let text=input.replace(/\b(?:created|summoned|caused|conjured|started) (?:a |the )?storm\b/gi,m=>m.replace(/storm/i,'thunderstorm'))
  for(const [en,ru] of pairs){
   const re=new RegExp('\\b'+en+'\\b','gi')
   text=text.replace(re,()=>{names.push(ru);return '[[N'+names.length+']]'})
@@ -564,7 +604,7 @@ async function preparePage(collection,i,id){
  try{
   const hash=file?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).join('.'):'demo'+i
   ocrKey="ocr100:"+finder+hash
-  key=JSON.stringify([103,finder,quality,editing,localEngine,$('pairs').value,hash])
+  key=JSON.stringify([110,finder,quality,editing,localEngine,$('pairs').value,hash])
   if(!detectedPages.has(i)){
    const saved=await savedPage(key)
    if(saved){trace('cache',i,{stage:'translated'});return saved}
@@ -596,6 +636,7 @@ function sensible(src,line){
 }
 function validLine(src,line){
  if(typeof line!=='string'||!line.trim())return false
+ if(/[a-z][а-яё]|[а-яё][a-z]/i.test(line.replace(/\[\[Н(\d+)\]\]/gi,'')))return false
  const marks=t=>(t.match(/\[\[N\d+\]\]/g)||[]).sort().join()
  const plain=t=>t.replace(/\[\[N\d+\]\]/g,'')
  return sensible(src,line)&&marks(src)===marks(line)&&(!/[a-z]{2}/i.test(plain(src))||/[а-яё]/i.test(plain(line)))&&!/[a-z]{2,}\s+[a-z]{2,}/i.test(plain(line))
@@ -642,10 +683,11 @@ function failureKind(error){
  return 'other'
 }
 async function measuredCall(page,op,lines,previous,info={}){
+ const {nameHints,...diagnostics}=info
  const request=++requestNumber,t=performance.now()
- trace('request',page,{request,stage:op,count:lines.length,...info})
+ trace('request',page,{request,stage:op,count:lines.length,...diagnostics})
  try{
-  const reply=await window.desktop.ollama(op,localEngine,lines,previous,{request,page:page+1})
+  const reply=await window.desktop.ollama(op,localEngine,lines,previous,{request,page:page+1,nameHints})
   trace('response',page,{request,stage:op,ms:Math.round(performance.now()-t),status:reply?.error?'error':reply?.retryable?'incomplete':'ok',reason:reply?.error?failureKind(reply.error):undefined,count:reply?.ru?.length})
   return reply
  }catch(e){trace('response',page,{request,stage:op,status:'error',reason:failureKind(e),ms:Math.round(performance.now()-t)});throw e}
