@@ -56,6 +56,14 @@ function bubbleCrop(frame,a){
  return {crop,scale}
 }
 function cleanLine(t){
+ t=t.replace(/([A-Z])_+(?=[A-Z])/g,'$1 ')
+  .replace(/\b1S\b/g,'IS').replace(/\b17['’]S\b/g,"IT'S")
+  .replace(/\b1 (?=(?:DIDN'T|RECOGNIZE|LOSE|WISH|GUESS|HATE|SAID|SEE|REMEMBER)\b)/g,'I ')
+  .replace(/\bGO 10 (?=FULL ALERT)/g,'GO TO ')
+  .replace(/\bQUT OF\b/g,'OUT OF').replace(/\bIFHE\b/g,'IF HE')
+  .replace(/\bBATTER UPL[.!]?$/i,'BATTER UP!')
+  .replace(/\b([A-Z]{3,}) +\/$/,'$1!').replace(/\s+™[A-Z]?$/,'')
+  .replace(/^(WHAT|WHY|HOW|WHERE|WHO|WHEN) (.+) 2(!|11)$/,'$1 $2?!')
  return t.replace(/\b[1l|](?=\s+(?:shall|will|am|must|can|have|was|want|think|need|leave|know|should|could|would|do|did)\b)/gi,'I').replace(/\bX\s*[-–]\s*MEN\b/gi,'X-MEN').replace(/\bTOUCH[ÉE](?=[.!?,])/gi,'Touché').replace(/[‘’']+/g,"'").replace(/\s+/g,' ').replace(/\s+([!?.,])/g,'$1').replace(/\b1(?='[mdsv])/gi,'I').trim()
 }
 function isEnglish(t){

@@ -7,7 +7,7 @@ vm.runInNewContext(source.slice(source.indexOf("ipcMain.handle('ollama'")),{
  fetch:async(url,opts)=>{
   const body=JSON.parse(opts.body)
   requests.push(body)
-  const content=body.model==='translategemma:4b'?'Привет!':JSON.stringify({cue_2:'Мир',cue_1:'Привет'})
+  const content=body.model==='translategemma:4b'?'Привет!':JSON.stringify({'2':'Мир','1':'Привет'})
   return {ok:true,json:async()=>({message:{content}})}
  }
 })

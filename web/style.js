@@ -450,21 +450,33 @@ async function localLines(groups,i,preview){
   const key=JSON.stringify([quality,editing,localEngine,prev,chunk,$('pairs').value])
   if(localCache.has(key)){result.push(...localCache.get(key));continue}
   if(currentRun!==run)return []
-  const {output:lines,recovered}=await guardedBatch(masked.map(m=>m.text),prev,currentRun,i)
+  // Keep original cue indices even when OCR noise is excluded from inference.
+  const noise=t=>/^(?:[a-z]{1,2} +){5,}/i.test(t)&&t.split(/\s+/).every(w=>w.length<=3)
+  const send=masked.flatMap((m,j)=>noise(chunk[j])?[]:[j])
+  const lines=chunk.map(()=>''),normalize=v=>typeof v==='string'?v.replace(/\[\s*\[\s*[NН]\s*(\d+)\s*\]\s*\]/gi,'[[N$1]]').trim():''
+  const {output,recovered}=send.length?await guardedBatch(send.map(j=>masked[j].text),prev,currentRun,i):{output:[]}
+  send.forEach((j,n)=>lines[j]=normalize(output[n]))
   if(currentRun!==run)return []
   if(recovered)result.recovered=true
   const prior=cache.get(i-1)?.transcript||[]
   const acceptable=(v,j)=>validLine(masked[j].text,v)&&!prior.some(g=>g.ru===v&&g.text!==chunk[j]&&chunk[j].length>15)
-  const bad=lines.map((line,j)=>acceptable(line,j)?-1:j).filter(j=>j>=0)
+  const bad=send.filter(j=>!acceptable(lines[j],j))
   if(bad.length&&!recovered){
-   const retry=await measuredCall(i,'chat',bad.map(j=>masked[j].text),[],{stage:'validation',cues:bad.map(n=>start-chunk.length+n+1)})
-   if(retry.ru?.length===bad.length)bad.forEach((j,k)=>lines[j]=retry.ru[k])
+   // Never repeat a failed whole page with identical parameters.
+   const split=bad.length>=4&&bad.length*2>=send.length
+   const size=split?Math.ceil(bad.length/2):bad.length
+   for(let n=0;n<bad.length;n+=size){
+    if(currentRun!==run)return []
+    const part=bad.slice(n,n+size)
+    const retry=await measuredCall(i,part.length===1?'repair':'chat',part.map(j=>masked[j].text),[],{stage:'validation',cues:part.map(j=>start-chunk.length+j+1)}).catch(()=>null)
+    if(retry?.ru?.length===part.length)part.forEach((j,k)=>lines[j]=normalize(retry.ru[k]))
+   }
   }
   const translated=lines.map((line,j)=>acceptable(line,j)?masked[j].restore(line):'')
   const selected=[]
   if(localEngine!=='translategemma:4b')chunk.forEach((src,j)=>{
    const ru=translated[j]
-   if(recovered&&!ru)return
+   if(noise(src)||recovered&&!ru)return
    if(editing||quality==='smart'&&(!ru||bad.includes(j)||src.length>=78||masked[j].names.length>1||
     /[a-z]{3,}/i.test(ru)||ru.length<src.length*.53||ru.length>src.length*1.85||/[!?].+[!?]/.test(src)))selected.push(j)
   })
@@ -486,7 +498,7 @@ async function localLines(groups,i,preview){
  return result
 }
 const detectedPages=new Map(),localCache=new Map()
-$('pairs').value=localStorage.getItem('heroNames')??"Charles=Чарльз\nX-Men=Люди Икс\nShi'ar=Ши’ар\nStorm=Шторм\nRogue=Шельма\nWolverine=Росомаха\nCyclops=Циклоп\nBeast=Зверь\nNightcrawler=Ночной Змей\nGambit=Гамбит\nColossus=Колосс\nCharles Xavier=Чарльз Ксавьер\nProfessor X=Профессор Икс\nXavier=Ксавьер\nKitty=Китти\nIllyana=Ильяна\nLilandra=Лиландра\nLockheed=Локхид\nOroro=Ороро\nLogan=Логан\nPeter=Питер\nJean Grey=Джин Грей\nSpider-Man=Человек-паук"
+$('pairs').value=localStorage.getItem('heroNames')??"Charles=Чарльз\nX-Men=Люди Икс\nShi'ar=Ши’ар\nStorm=Шторм\nRogue=Шельма\nWolverine=Росомаха\nCyclops=Циклоп\nBeast=Зверь\nNightcrawler=Ночной Змей\nGambit=Гамбит\nColossus=Колосс\nCharles Xavier=Чарльз Ксавьер\nProfessor X=Профессор Икс\nXavier=Ксавьер\nKitty=Китти\nIllyana=Ильяна\nLilandra=Лиландра\nLockheed=Локхид\nOroro=Ороро\nLogan=Логан\nPeter=Питер\nJean Grey=Джин Грей\nSpider-Man=Человек-паук\nGalactus=Галактус\nAvengers=Мстители\nSebastian Shaw=Себастьян Шоу\nWolvie=Росомаха"
 $('names').onclick=()=>$('dictionary').showModal()
 $('applyNames').onclick=()=>{localStorage.setItem('heroNames',$('pairs').value);$('dictionary').close();msg('Для применения повторите перевод страницы.')}
 function protectNames(input){
@@ -552,7 +564,7 @@ async function preparePage(collection,i,id){
  try{
   const hash=file?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).join('.'):'demo'+i
   ocrKey="ocr100:"+finder+hash
-  key=JSON.stringify([100,finder,quality,editing,localEngine,$('pairs').value,hash])
+  key=JSON.stringify([103,finder,quality,editing,localEngine,$('pairs').value,hash])
   if(!detectedPages.has(i)){
    const saved=await savedPage(key)
    if(saved){trace('cache',i,{stage:'translated'});return saved}

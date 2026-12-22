@@ -53,5 +53,18 @@ with sync_playwright() as pw:
  p.wait_for_function('cache.size===3||paused')
  assert p.evaluate('cache.size===3&&requests.length===3')
  print("OCR reuse OK")
+ p.reload()
+ assert p.evaluate("""async()=>{
+  editing=false;quality='fast';localEngine='qwen3:8b'
+  const sizes=[]
+  window.desktop.ollama=async(op,m,lines)=>{
+   sizes.push(lines.length)
+   return {ru:lines.map(t=>lines.length===9?'bad':'Это тест!')}
+  }
+  const result=await localLines(Array.from({length:9},()=>({text:'THIS 1S A TEST!'})),21)
+  return result.length===9&&result.every(t=>t==='Это тест!')&&sizes.join()==='9,5,4'&&
+    cleanLine('THIS 1S A TEST!')==='THIS IS A TEST!'&&cleanLine('DID_YOU_LEARN')==='DID YOU LEARN'&&cleanLine('CHAPTER 1')==='CHAPTER 1'
+ }""")
+ print('Nine invalid translations recovered in two smaller groups')
  b.close()
 http.shutdown()
