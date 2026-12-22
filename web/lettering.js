@@ -56,6 +56,9 @@ function bubbleCrop(frame,a){
  return {crop,scale}
 }
 function cleanLine(t){
+ t=t.replace(/\bQUR\b/g,'OUR').replace(/\b([A-Z]{4,})(BUT|MAYBE|THEY|THAT|THIS)\b/g,'$1 $2')
+  .replace(/\s+([A-Z]{4,})\s+AS\s+\1\s+/g,' $1 AS ')
+  .replace(/\b([A-Z]{3,})\s+f$/,'$1!').replace(/\s+_\s+/g,' ')
  t=t.replace(/\b([A-Z]+)["”]\s*([sdt])\b/gi,"$1'$2")
   .replace(/\b(DID|DO|WAS|IS|WOULD|COULD|SHOULD|HAVE|HAS)NT\b/g,"$1N'T")
   .replace(/\bCOLOSSLIS\*/gi,"Colossus's")
@@ -85,6 +88,12 @@ function sentence(t){
 function intersects(a,b,gap=2){
  return a.x0<b.x1+gap&&a.x1+gap>b.x0&&a.y0<b.y1+gap&&a.y1+gap>b.y0
 }
+function joinComicLine(left,right){
+ if(!left)return right
+ if(!left.endsWith('-')||left.endsWith(' -'))return left+' '+right
+ if(/--$|\b(?:ODD|WAIT|NO|YES|STOP|HEY|LOOK|BUT)-$/i.test(left)||/^(?:BUT|AND|MAYBE|THEY|THAT|THIS|GALACTUS)\b/i.test(right))return left+' '+right
+ return left.slice(0,-1)+right
+}
 function groupLines(lines){
  const groups=[]
  for(const line of lines.sort((a,b)=>a.y0-b.y0||a.x0-b.x0)){
@@ -92,11 +101,12 @@ function groupLines(lines){
   const near=groups.slice().reverse().find(g=>y0>=g.y1-h*.18&&y0-g.y1<h*.78&&Math.abs(g.h-h)<h*.6&&
    Math.min(x1,g.x1)-Math.max(x0,g.x0)>.35*Math.min(x1-x0,g.x1-g.x0)&&g.text.length+text.length<460)
   if(near){
+   near.parts.push(line)
    near.boxes.push([x0,y0,x1,y1])
-   near.text=near.text.endsWith('-')&&!near.text.endsWith(' -')&&near.x1<=x1+h*3?near.text.slice(0,-1)+text:near.text+' '+text
+   near.text=near.text.endsWith('-')&&!near.text.endsWith(' -')&&near.x1<=x1+h*3?joinComicLine(near.text,text):near.text+' '+text
    near.y1=Math.max(near.y1,y1);near.x0=Math.min(near.x0,x0);near.x1=Math.max(near.x1,x1)
    near.h=Math.max(near.h,h)
-  }else groups.push({...line,h,boxes:[[x0,y0,x1,y1]]})
+  }else groups.push({...line,h,parts:[line],boxes:[[x0,y0,x1,y1]]})
  }
  return groups
 }
@@ -201,7 +211,27 @@ async function readFrame(frame,ocr,valid,progress,diagnose){
    v.text=retry.text;v.confidence=retry.confidence
   }
  }
+ // Revisit faint lines before they are discarded, especially inside captions.
+ if(window.desktop&&finder==='auto'&&valid()){
+  const weak=data.lines.filter(({bbox:a,text,confidence})=>{
+   const h=a.y1-a.y0,w=a.x1-a.x0
+   if(h<9||h>52||w<2*h||w>32*h||out.some(g=>intersects(g,a,0)))return false
+   return (confidence<49||!isEnglish(cleanLine(text)))&&data.lines.some(({bbox:b,confidence:c})=>
+    c>=65&&Math.abs(b.y0-a.y0)<h*2.4&&Math.abs(b.y0-a.y0)>h*.6&&
+    Math.min(b.x1,a.x1)-Math.max(b.x0,a.x0)>w*.45)
+  }).slice(0,6)
+  if(weak.length)try{
+   const readings=await paddleFrame(frame,false,weak.map(({bbox:a})=>[a.x0,a.y0,a.x1,a.y1]))
+   readings.forEach(({text,confidence},i)=>{
+    if(confidence>=90&&isEnglish(text)&&/[a-z]{3}/i.test(text)&&text.length>=5)Object.assign(weak[i],{text,confidence})
+   })
+  }catch(e){console.warn('PP-OCRv5',e)}
+ }
  const found=finishLines(frame,data,out)
+ if(window.desktop&&finder==='auto'&&valid()){
+  try{await checkComicLines(frame,found)}catch(e){console.warn('PP-OCRv5',e);paddleBackend='Tesseract'}
+ }
+ for(const g of found){delete g.parts;g.text=cleanLine(g.text)}
  if(diagnose&&valid()){
   const unused=data.lines.filter(v=>!found.some(g=>intersects(v.bbox,g)))
   diagnose({candidates:balloons.length,lines:data.lines.length,rejected:unused.length,
@@ -221,6 +251,7 @@ function finishLines(frame,data,out=[]){
     g.spans&&g.y0-item.y1<item.h*.8&&item.x0>=g.x0&&item.x1<=g.x1&&
     Math.abs(item.h-g.h)<g.h*.4&&!out.some(b=>b!==g&&intersects(b,rect))
   ))&&item.y1<=g.y0+g.h*.55&&item.y0<g.y0){
+   g.parts.unshift(...item.parts)
    g.boxes.push(...item.boxes)
    g.text=item.text+' '+g.text
    const top=Math.max(0,item.y0-pad)
@@ -373,7 +404,7 @@ function textStrips(frame){
  return canvas.blocks.length?canvas:frame
 }
 let paddleWorker,paddleQueue=Promise.resolve(),paddleBackend=''
-function paddleFrame(frame,gpu=true){
+function paddleFrame(frame,gpu=true,regions){
  const task=paddleQueue.then(async()=>{
   const im=await createImageBitmap(frame)
   return new Promise((resolve,reject)=>{
@@ -387,9 +418,30 @@ function paddleFrame(frame,gpu=true){
     paddleBackend=data.backend
     resolve(data.boxes)
    }
-   w.postMessage({im,gpu},[im])
+   w.postMessage({im,gpu,regions},[im])
   })
  })
  paddleQueue=task.catch(()=>{})
  return task
+}
+
+async function checkComicLines(frame,found){
+ const suspect=s=>/[\[\]|¢©{}]|[A-Za-z]\d|\d[A-Za-z]|\b[a-z]\b|\b[A-Z]{11,}\b|\s[/f]$/.test(s)
+ const rows=found.flatMap(g=>g.parts||[]).filter(v=>v.x1-v.x0>24&&v.y1-v.y0>=7&&
+  v.text.length<70&&(v.confidence<78||suspect(v.text))).sort((a,b)=>a.confidence-b.confidence).slice(0,16)
+ if(!rows.length)return
+ const retry=await paddleFrame(frame,false,rows.map(v=>[v.x0,v.y0,v.x1,v.y1]))
+ const edited=new Set()
+ retry.forEach(({text,confidence},j)=>{
+  const v=rows[j],alt=cleanLine(text),old=v.text
+  const letters=s=>s.toLowerCase().replace(/[^a-z]/g,'')
+  if(confidence<86||!isEnglish(alt)||letters(alt).length<letters(old).length*.75||
+    alt.length>old.length*1.55+3||old.includes(' ')&&!alt.includes(' ')&&alt.length>9||
+    suspect(alt)&&!suspect(old)||confidence<v.confidence+5&&!suspect(old))return
+  if(alt!==old&&alt.replace(/[.!?]+$/,'')!==old.replace(/[.!?]+$/,'')){v.text=alt;edited.add(v)}
+ })
+ for(const g of found)if(g.parts?.some(v=>edited.has(v))){
+  const text=g.parts.reduce((s,v)=>joinComicLine(s,v.text),'').trim()
+  if(isEnglish(text))g.text=cleanLine(text)
+ }
 }

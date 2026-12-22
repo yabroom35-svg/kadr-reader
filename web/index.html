@@ -1,5 +1,5 @@
 <!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Кадр 1.1.0 · Читалка комиксов</title>
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Кадр 2.0.0 · Читалка комиксов</title>
 <style>
 @font-face{font-family:Neucha;src:url(Neucha.ttf)}
 details label{display:inline-block;font:14px system-ui;background:transparent;color:white;padding:5px}
@@ -41,10 +41,10 @@ a{color:#ffda57;font-weight:bold}nav button{padding:9px;font-size:14px}
 <p>Режим перевода</p>
 <select id="quality"><option value="smart">Умный</option><option value="fast">Быстрый</option><option value="full">Литературный</option></select>
 <p id="qualityHint"></p>
-<select id="localModel"><option value="qwen3:4b">Qwen3 4B · около 2,5 ГБ</option><option value="qwen3:8b">Qwen3 8B · около 5,2 ГБ</option><option value="translategemma:4b">TranslateGemma 4B · пробный</option></select>
-<p id="localInfo" role="status"></p><button id="checkLocal">Проверить</button> <button id="pullLocal" hidden>Скачать модель</button>
-<p>Поиск текста</p><select id="finder"><option value="auto">Автоматический</option><option value="neural">PaddleOCR + Tesseract</option><option value="classic">Вся страница · Tesseract</option></select>
-<p style="font-size:14px">PaddleOCR ищет дополнительные строки. Использует WebGPU при наличии поддержки. Может работать медленнее.</p><p><button id="useLocal" class="gold" disabled>Переводить через Ollama</button></p><button id="resetLocal">Вернуть OPUS-MT</button></dialog>
+<select id="localModel"><option value="qwen3:4b">Qwen3 4B · около 2,5 ГБ</option><option value="qwen3:8b">Qwen3 8B · около 5,2 ГБ</option><option value="qwen3-vl:4b">Qwen3-VL 4B · видит страницу (тест)</option><option value="translategemma:4b">TranslateGemma 4B · пробный</option></select>
+<details><summary>Память выпуска</summary><p>Имена, отношения и события для Qwen. Хранятся на этом устройстве для данного названия. Сохраняются при запуске перевода.</p><textarea id="story" rows="3" maxlength="600" placeholder="Например, команда играет в бейсбол…"></textarea><button id="clearFixes">Забыть исправления выпуска</button></details><p id="localInfo"  role="status"></p><button id="checkLocal">Проверить</button> <button id="pullLocal" hidden>Скачать модель</button>
+<p>Поиск текста</p><select id="finder"><option value="auto">Комиксы · выборочная проверка PP-OCRv5</option><option value="quick">Быстрый · без перепроверки</option><option value="neural">PaddleOCR + Tesseract</option><option value="classic">Вся страница · Tesseract</option></select>
+<p style="font-size:14px">В режиме «Комиксы» вторая модель проверяет до 16 сомнительных строк и до 6 возможных пропусков. Qwen3-VL получает уменьшенное изображение через локальную Ollama. Это может замедлить перевод.</p><p><button id="useLocal" class="gold" disabled>Переводить через Ollama</button></p><button id="resetLocal">Вернуть OPUS-MT</button></dialog>
 <dialog id="apiPanel">
 <form method="dialog"><button style="float:right">Закрыть</button></form>
 <h3>Перевод через OpenAI</h3>
@@ -69,7 +69,7 @@ a{color:#ffda57;font-weight:bold}nav button{padding:9px;font-size:14px}
 <label>Распознанный текст<textarea id="english" rows="3"></textarea></label>
 <button id="redo">Перевести заново</button>
 <label>Перевод<textarea id="russian" rows="4"></textarea></label>
-<p id="reviewStatus" role="status"></p><button class="gold" id="saveCue">На страницу</button></dialog>
+<label><input id="rememberFix" type="checkbox" checked> Запомнить для такой фразы в этом выпуске</label><p id="reviewStatus" role="status"></p><button class="gold" id="saveCue">На страницу</button></dialog>
 <dialog id="panel"><button id="closePanel" style="float:right">Закрыть</button><h3>Английский → Русский</h3><textarea rows="4" id="phrase" placeholder="Введите или исправьте реплику"></textarea><small>При переводе этот текст отправится в MyMemory. У сервиса есть дневной лимит.</small><p id="result" role=status></p><button class="gold" id="translate">Перевести</button>
 <button id="neural">Нейроперевод</button><br><small>OPUS-MT · На устройстве · При первом запуске загрузится около 130 МБ. Лучше через Wi-Fi.</small><div id="edit"><textarea id="ru" rows="2" placeholder="Русский текст для замены"></textarea>
 <details><summary>Шрифт и цвет</summary>

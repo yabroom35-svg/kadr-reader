@@ -278,6 +278,22 @@ function comicTranslation(text){
  serial=answer.catch(()=>{inference?.terminate();inference=null})
  return answer
 }
+function issueKey(collection=pages){
+ return 'issue2:'+JSON.stringify([collection.title||'',collection.length,collection[0]?.name||''])
+}
+function issueData(){
+ try{return JSON.parse(localStorage.getItem(issueKey()))||{}}catch{return {}}
+}
+function saveIssue(data){
+ try{localStorage.setItem(issueKey(),JSON.stringify(data));localCache.clear();return true}
+ catch{return false}
+}
+const fixKey=s=>'#'+cleanLine(s).toUpperCase()
+$('clearFixes').onclick=()=>{
+ const data=issueData()
+ delete data.fixes
+ $('localInfo').textContent=saveIssue(data)?'Исправления удалены. Переведите выпуск заново.':'Ошибка сохранения'
+}
 function openReview(i){
  const list=cache.get(index)
  if(!list||!list.length)return
@@ -305,6 +321,13 @@ $('redo').onclick=async()=>{
 $('saveCue').onclick=()=>{
  const g=cache.get(index)[+$('cue').value],ru=$('russian').value.trim(),text=$('english').value.trim()
  if(!text||!ru||!letterLayout({...g,text,ru},ctx)){$('reviewStatus').textContent='Сократите реплику, чтобы она поместилась.';return}
+ if($('rememberFix').checked){
+  const data=issueData()
+  data.fixes??={}
+  data.fixes[fixKey(g.text)]=ru
+  data.fixes[fixKey(text)]=ru
+  if(!saveIssue(data)){$('reviewStatus').textContent='Недостаточно места. Снимите флажок запоминания.';return}
+ }
  Object.assign(g,{text,ru});trace('correction',index,{cues:[logCue(g,+$('cue').value)]});memory.set(sentence(cleanLine(text)),ru)
  visible=true;displayPage();$('proof').close()
 }
@@ -341,7 +364,7 @@ window.receivePage=async payload=>{
 }
 if(window.desktop)window.desktop.onPage(window.receivePage)
 let fullScan=localStorage.getItem('fullScan')==='yes'
-let finder=fullScan?'classic':localStorage.getItem('neuralSearch')==='yes'?'neural':'auto'
+let finder=fullScan?'classic':localStorage.getItem('neuralSearch')==='yes'?'neural':localStorage.getItem('quickOCR')==='yes'?'quick':'auto'
 $('finder').value=finder
 let editing=localStorage.getItem('editPass')==='yes'
 let quality=localStorage.getItem('quality')||(editing?'full':'smart')
@@ -360,7 +383,7 @@ if(window.desktop?.ollama){
  }
  explain()
  $('quality').onchange=()=>{
-  $('localModel').value=$('quality').value==='fast'?'qwen3:4b':'qwen3:8b'
+  if($('localModel').value!=='qwen3-vl:4b')$('localModel').value=$('quality').value==='fast'?'qwen3:4b':'qwen3:8b'
   check()
  }
  const badge=()=>$('local').textContent=localEngine||'Ollama'
@@ -379,7 +402,7 @@ if(window.desktop?.ollama){
    $('pullLocal').hidden=!!r.error||r.installed
   }finally{$('quality').disabled=$('checkLocal').disabled=$('localModel').disabled=false}
  }
- $('local').onclick=()=>{$('localPanel').showModal()
+ $('local').onclick=()=>{$('story').value=issueData().story||'';$('localPanel').showModal()
   if(!pageOCR){
    pageOCR=readerOCR()
    pageOCR.catch(()=>{pageOCR=null})
@@ -389,8 +412,11 @@ if(window.desktop?.ollama){
  $('localModel').onchange=()=>check()
  $('pullLocal').onclick=()=>check('pull')
  function choose(value){
+  const story=$('story').value.trim()
+  if(story!==(issueData().story||'')&&!saveIssue({...issueData(),story})){$('localInfo').textContent='Ошибка сохранения';return}
   if(finder!==$('finder').value)detectedPages.clear()
   finder=$('finder').value;fullScan=finder==='classic'
+  localStorage.setItem('quickOCR',finder==='quick'?'yes':'no')
   localStorage.setItem('fullScan',fullScan?'yes':'no')
   localStorage.setItem('neuralSearch',finder==='neural'?'yes':'no')
   quality=$('quality').value;editing=quality==='full'
@@ -404,7 +430,7 @@ if(window.desktop?.ollama){
  $('resetLocal').onclick=()=>choose('')
 }
 // Retry only generation failures. A disconnected server must still pause the queue.
-async function guardedBatch(texts,context,id,page,names=[]){
+async function guardedBatch(texts,context,id,page,names=[],image){
  const output=Array(texts.length).fill(null)
  let remaining=6, recovered=false
  async function part(start,end,retrying){
@@ -412,7 +438,7 @@ async function guardedBatch(texts,context,id,page,names=[]){
   remaining--
   const op=retrying&&end-start===1?'repair':'chat'
   let reply
-  try{reply=await measuredCall(page,op,texts.slice(start,end),retrying?[]:context,{attempt:6-remaining,from:start+1,to:end,nameHints:names.slice(start,end)})}
+  try{reply=await measuredCall(page,op,texts.slice(start,end),retrying?[]:context,{image:retrying?undefined:image,attempt:6-remaining,from:start+1,to:end,nameHints:names.slice(start,end)})}
   catch(e){reply={error:String(e)}}
   if(id!==run)return
   if(Array.isArray(reply?.ru)&&reply.ru.length===end-start){
@@ -465,7 +491,14 @@ function linkedCue(a,b){
 async function localLines(groups,i,preview){
  const currentRun=run
  let result=[]
- const history=(cache.get(i-1)?.transcript||[]).slice(-3).map(g=>cleanLine(g.text).slice(0,140)+' → '+(g.ru||'').slice(0,120))
+ let image
+ const issue=issueData()
+ const history=[]
+ if(issue.story)history.push(issue.story)
+ for(let n=Math.max(0,i-3);n<i;n++){
+  const rows=cache.get(n)?.transcript||[]
+  for(const g of rows.slice(n===i-1?-3:-1))history.push(cleanLine(g.text).slice(0,110)+' → '+(g.ru||'').slice(0,95))
+ }
  for(let start=0;start<groups.length;){
   const chunk=[]
   let length=0
@@ -474,17 +507,25 @@ async function localLines(groups,i,preview){
   }
   if(!chunk.length){result.push('');start++;continue}
   const offset=start-chunk.length
-  const prev=offset?groups.slice(Math.max(0,offset-3),offset).map(g=>cleanLine(g.text).slice(0,140)):history
+  const prev=offset?history.concat(groups.slice(Math.max(0,offset-2),offset).map(g=>cleanLine(g.text).slice(0,140))):history
   const masked=chunk.map(protectNames)
-  const fixed=chunk.map((t,j)=>masked[j].names.length?'':fixedCaption(t))
-  const key=JSON.stringify([quality,editing,localEngine,prev,chunk,$('pairs').value])
+  const fixed=chunk.map((t,j)=>issue.fixes?.[fixKey(t)]||(masked[j].names.length?'':fixedCaption(t)))
+  const key=JSON.stringify([quality,editing,localEngine,prev,chunk,fixed,$('pairs').value,localEngine==='qwen3-vl:4b'?[logBook,i]:null])
   if(localCache.has(key)){result.push(...localCache.get(key));continue}
   if(currentRun!==run)return []
   // Keep original cue indices even when OCR noise is excluded from inference.
   const noise=t=>/^(?:[a-z]{1,2} +){5,}/i.test(t)&&t.split(/\s+/).every(w=>w.length<=3)
   const send=masked.flatMap((m,j)=>noise(chunk[j])||fixed[j]?[]:[j])
   const lines=chunk.map(()=>''),normalize=v=>typeof v==='string'?v.replace(/\[\s*\[\s*[NН]\s*(\d+)\s*\]\s*\]/gi,'[[N$1]]').trim():''
-  const {output,recovered}=send.length?await guardedBatch(send.map(j=>masked[j].text),prev,currentRun,i,send.map(j=>masked[j].names)):{output:[]}
+  if(send.length&&localEngine==='qwen3-vl:4b'&&!image){
+   const frame=await renderPage(pages[i],i)
+   if(currentRun!==run)return []
+   const small=document.createElement('canvas'),scale=Math.min(1,960/Math.max(frame.width,frame.height))
+   small.width=Math.round(frame.width*scale);small.height=Math.round(frame.height*scale)
+   small.getContext('2d').drawImage(frame,0,0,small.width,small.height)
+   image=small.toDataURL('image/jpeg',.83).split(',')[1]
+  }
+  const {output,recovered}=send.length?await guardedBatch(send.map(j=>masked[j].text),prev,currentRun,i,send.map(j=>masked[j].names),image):{output:[]}
   send.forEach((j,n)=>lines[j]=normalize(output[n]))
   if(currentRun!==run)return []
   if(recovered)result.recovered=true
@@ -603,8 +644,8 @@ async function preparePage(collection,i,id){
  }
  try{
   const hash=file?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).join('.'):'demo'+i
-  ocrKey="ocr100:"+finder+hash
-  key=JSON.stringify([110,finder,quality,editing,localEngine,$('pairs').value,hash])
+  ocrKey="ocr200:"+finder+hash
+  key=JSON.stringify([200,issueKey(),JSON.stringify(issueData()),finder,quality,editing,localEngine,$('pairs').value,hash])
   if(!detectedPages.has(i)){
    const saved=await savedPage(key)
    if(saved){trace('cache',i,{stage:'translated'});return saved}
@@ -621,10 +662,11 @@ async function preparePage(collection,i,id){
  if(collection[i+1]?.async&&!cache.has(i+1))unpacking={id,i:i+1,task:collection[i+1].async('blob').catch(()=>null)}
  pageOCR??=readerOCR()
  trace('ocrStart',i,{width:frame.width,height:frame.height})
+ paddleBackend=''
  const groups=await readFrame(frame,await pageOCR,()=>id===run,(done,total)=>{
   if(i===index&&id===run)statusLine('Поиск реплик · '+done+' / '+total)
  },d=>trace('ocrUnplaced',i,d))
- trace('ocrEnd',i,{ms:Math.round(performance.now()-started),count:groups.length,backend:finder==='neural'?paddleBackend:'Tesseract',cues:groups.map(logCue)})
+ trace('ocrEnd',i,{ms:Math.round(performance.now()-started),count:groups.length,backend:finder==='neural'?paddleBackend:finder==='auto'&&paddleBackend==='PP-OCRv5'?'Tesseract + PP-OCRv5':'Tesseract',cues:groups.map(logCue)})
  if(ocrKey&&groups.length&&id===run)void savedPage(ocrKey,groups)
  return {key,groups,ms:performance.now()-started}
 }
@@ -683,11 +725,11 @@ function failureKind(error){
  return 'other'
 }
 async function measuredCall(page,op,lines,previous,info={}){
- const {nameHints,...diagnostics}=info
+ const {nameHints,image,...diagnostics}=info
  const request=++requestNumber,t=performance.now()
  trace('request',page,{request,stage:op,count:lines.length,...diagnostics})
  try{
-  const reply=await window.desktop.ollama(op,localEngine,lines,previous,{request,page:page+1,nameHints})
+  const reply=await window.desktop.ollama(op,localEngine,lines,previous,{request,page:page+1,nameHints,image})
   trace('response',page,{request,stage:op,ms:Math.round(performance.now()-t),status:reply?.error?'error':reply?.retryable?'incomplete':'ok',reason:reply?.error?failureKind(reply.error):undefined,count:reply?.ru?.length})
   return reply
  }catch(e){trace('response',page,{request,stage:op,status:'error',reason:failureKind(e),ms:Math.round(performance.now()-t)});throw e}
